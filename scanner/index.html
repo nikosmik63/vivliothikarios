@@ -86,7 +86,10 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
 body{margin:0}
 /* live camera */
 .cam{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column;color:#fff}
-.cam video{flex:1;min-height:0;width:100%;object-fit:cover;background:#000}
+.cam video{flex:1;min-height:0;width:100%;object-fit:contain;background:#000;transform-origin:center}
+.cam-zoom{position:absolute;left:0;right:0;bottom:calc(112px + env(safe-area-inset-bottom,0px));display:flex;align-items:center;gap:10px;padding:0 max(18px,env(safe-area-inset-left,0px))}
+.cam-zoom input{flex:1;min-width:0;accent-color:#4cc3e0;height:32px}
+.cam-zoom span{font-variant-numeric:tabular-nums;min-width:3.2ch;text-align:right;font-weight:700}
 .cam-top{position:absolute;left:0;right:0;top:0;padding:calc(10px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-left,0px)) 10px max(12px,env(safe-area-inset-right,0px));background:linear-gradient(#000c,#0000);display:flex;flex-direction:column;gap:6px}
 .cam-msg{font-size:1.05rem;font-weight:700;line-height:1.3;text-shadow:0 1px 3px #000}
 .cam-msg.ok{color:#7ee2a0}.cam-msg.warn{color:#ffd27a}.cam-msg.hint{color:#fff}
@@ -207,6 +210,7 @@ body{margin:0}
     <div id="camSub" class="cam-sub"></div>
     <button id="camKeep" class="t" type="button" hidden style="align-self:flex-start;background:#0008;color:#fff;border:1px solid #fff5;min-height:40px;padding:6px 12px">Κράτα τη σελίδα όπως είναι</button>
   </div>
+  <div class="cam-zoom"><input id="camZoom" type="range" min="1" max="4" step="0.1" value="1" aria-label="Ζουμ"><span id="camZv">1×</span></div>
   <div class="cam-bot">
     <button id="camTorch" class="t l" type="button" hidden>Φακός</button>
     <button id="camShot" class="shutter" type="button" aria-label="Φωτογράφισε"></button>
@@ -584,22 +588,41 @@ function showVerdict(p){
   box.hidden=false;box.className="verdict "+(is.length?"warn":"ok");
   $("vtext").textContent=is.length?("Σελίδα "+n+": "+is.join(", ")+"."):("Σελίδα "+n+" εντάξει. Πήγαινε στην επόμενη.");
   vId=is.length?p.id:null;$("vretake").hidden=!is.length;
-  pendingRetake=is.length?p.id:null;
-  camVerdict(is.length?("Σελίδα "+n+": "+is.join(", ")+". Τράβηξέ την ξανά."):("Σελίδα "+n+" εντάξει. Πήγαινε στην επόμενη."),!!is.length);
+  camVerdict(is.length?("Σελίδα "+n+": "+is.join(", ")+"."):("Σελίδα "+n+" διαβάστηκε εντάξει."),!!is.length);
   try{navigator.vibrate&&navigator.vibrate(is.length?[200,100,200]:60)}catch(e){}
 }
 $("vretake").onclick=()=>{if(vId){retakeId=vId;$("retake").click()}};
+/* ---------- temporary shelf for camera shots (on disk, deleted as soon as a page is read) ---------- */
+let qdbP=null;
+function qdb(){return qdbP||(qdbP=new Promise((ok,no)=>{try{const r=indexedDB.open("sb-queue",1);r.onupgradeneeded=()=>r.result.createObjectStore("q");r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}catch(e){no(e)}}))}
+async function qop(mode,fn){try{const db=await qdb();return await new Promise((ok,no)=>{const tx=db.transaction("q",mode);const st=tx.objectStore("q");const r=fn(st);tx.oncomplete=()=>ok(r&&r.result);tx.onerror=()=>no(tx.error)})}catch(e){return null}}
+const qput=(id,rec)=>qop("readwrite",st=>st.put(rec,id));
+const qdel=id=>qop("readwrite",st=>st.delete(id));
+const qclear=()=>qop("readwrite",st=>st.clear());
+async function qall(){try{const db=await qdb();return await new Promise(ok=>{const out=[];const c=db.transaction("q").objectStore("q").openCursor();c.onsuccess=()=>{const cur=c.result;if(cur){out.push({id:cur.key,rec:cur.value});cur.continue()}else ok(out)};c.onerror=()=>ok([])})}catch(e){return[]}}
+/* instant check right after the shutter, so the person does not wait for the reading */
+function quickCheck(cx,w,h){
+  const k=Math.min(1,900/Math.max(w,h)),sw=Math.max(8,Math.round(w*k)),sh=Math.max(8,Math.round(h*k));
+  const t=document.createElement("canvas");t.width=sw;t.height=sh;const tx=t.getContext("2d",{willReadFrequently:true});tx.drawImage(cx.canvas,0,0,sw,sh);
+  const d=tx.getImageData(0,0,sw,sh).data;const g=new Uint8ClampedArray(sw*sh);
+  for(let i=0,j=0;j<g.length;i+=4,j++)g[j]=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];
+  t.width=t.height=0;const q=measure(g,sw,sh);
+  if(q.mean<60||q.spread<45)return {bad:true,msg:"Πολύ σκοτεινή. Άναψε το φακό ή πλησίασε σε φως."};
+  if(q.sharp<22)return {bad:true,msg:"Θολή. Κράτα το κινητό σταθερό ή πλησίασε λίγο."};
+  return {bad:false};
+}
 /* ---------- queue ---------- */
 const queue=[];let running=false;
-function enqueue(files,replaceId){
-  files=[...files];if(!files.length)return;
+function enqueue(files,replaceId,persist,keepId){
+  files=[...files];const made=[];if(!files.length)return made;
   for(const f of files){
-    let p;
-    if(replaceId){p=state.pages.find(x=>x.id===replaceId);if(!p)continue;p.st="queued";p.text="";p.conf=0;replaceId=null}
-    else{p={id:uid(),text:"",conf:0,st:"queued"};state.pages.push(p)}
-    p.file=f;queue.push(p);
+    let p;const rid0=replaceId;
+    if(replaceId){p=state.pages.find(x=>x.id===replaceId);if(!p)continue;if(queue.includes(p)||curPage===p)continue;p.st="queued";p.text="";p.conf=0;replaceId=null}
+    else{p={id:keepId||uid(),text:"",conf:0,st:"queued"};state.pages.push(p)}
+    p.file=f;queue.push(p);made.push(p);
+    if(persist)qput(p.id,{blob:f,rid:rid0||null});
   }
-  showAll=false;render();run();
+  showAll=false;render();run();return made;
 }
 async function run(){
   if(running)return;running=true;
@@ -622,7 +645,7 @@ async function run(){
           }
         }else await localRead(p);
       }catch(e){console.error(e);p.st="error"}
-      if(p.st==="done")p.file=null;
+      if(p.st==="done"){p.file=null;qdel(p.id)}
       if(p.st==="done"){(p.viaG?durs.gem:durs.local).push(Date.now()-p.t0);if(durs.local.length>8)durs.local.shift();if(durs.gem.length>8)durs.gem.shift();chars.push(p.text.length);if(chars.length>8)chars.shift()}
       if(p.st==="done")showVerdict(p);
       curPage=null;if(!queue.length)stopTick();save();render();await tick();
@@ -703,7 +726,7 @@ $("list").addEventListener("click",ev=>{
   else if(a==="up"&&i>0){[state.pages[i-1],state.pages[i]]=[state.pages[i],state.pages[i-1]];save();render()}
   else if(a==="down"&&i<state.pages.length-1){[state.pages[i+1],state.pages[i]]=[state.pages[i],state.pages[i+1]];save();render()}
   else if(a==="del"){
-    if(confirmId===id){state.pages.splice(i,1);openId=null;confirmId=null;save();render()}
+    if(confirmId===id){qdel(id);state.pages.splice(i,1);openId=null;confirmId=null;save();render()}
     else{confirmId=id;render();setTimeout(()=>{if(confirmId===id){confirmId=null;render()}},3500)}
   }
 });
@@ -714,7 +737,7 @@ for(const [id,k] of [["oNums","nums"],["oJoin","join"],["oDehy","dehy"],["oMarks
 let resetArm=false;
 $("reset").onclick=()=>{
   if(!resetArm){resetArm=true;$("reset").textContent="Πάτα ξανά για να σβηστούν όλες οι σελίδες";setTimeout(()=>{resetArm=false;$("reset").textContent="Νέο βιβλίο (σβήνει τα τωρινά κείμενα)"},4000);return}
-  resetArm=false;queue.length=0;state={title:"",pages:[]};openId=null;$("title").value="";$("res").hidden=true;
+  resetArm=false;queue.length=0;qclear();state={title:"",pages:[]};openId=null;$("title").value="";$("res").hidden=true;
   $("reset").textContent="Νέο βιβλίο (σβήνει τα τωρινά κείμενα)";save();render();
 };
 
@@ -797,6 +820,19 @@ $("finish").onclick=async()=>{
 /* ---------- live camera ---------- */
 let stream=null,camTimer=null,pendingRetake=null,torchOn=false;
 const ov=$("camov"),vid=$("vid");
+let zoom=1,zNative=false;
+function setZoom(v){
+  const sl=$("camZoom");v=Math.min(+sl.max,Math.max(+sl.min,v));zoom=v;sl.value=v;$("camZv").textContent=(Math.round(v*10)/10)+"×";
+  if(zNative){try{stream.getVideoTracks()[0].applyConstraints({advanced:[{zoom:v}]})}catch(e){}vid.style.transform=""}
+  else vid.style.transform=v>1?"scale("+v+")":"";
+}
+$("camZoom").oninput=e=>setZoom(+e.target.value);
+{let d0=0,z0=1;
+ const dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+ ov.addEventListener("touchstart",e=>{if(e.touches.length===2){d0=dist(e.touches);z0=zoom}},{passive:true});
+ ov.addEventListener("touchmove",e=>{if(e.touches.length===2&&d0){e.preventDefault();setZoom(z0*dist(e.touches)/d0)}},{passive:false});
+ ov.addEventListener("touchend",e=>{if(e.touches.length<2)d0=0},{passive:true});}
+
 function camSay(t,k){const m=$("camMsg");m.textContent=t;m.className="cam-msg "+(k||"hint")}
 function camOpen(){return !ov.hidden}
 async function openCam(){
@@ -809,30 +845,43 @@ async function openCam(){
   camSay("Κράτα το κινητό πάνω από τη σελίδα και πάτα το κουμπί.","hint");$("camSub").textContent="";
   const tr=stream.getVideoTracks()[0];let caps={};try{caps=tr.getCapabilities?tr.getCapabilities():{}}catch(e){}
   $("camTorch").hidden=!caps.torch;torchOn=false;$("camTorch").textContent="Φακός";
+  const sl=$("camZoom");zNative=!!(caps.zoom&&caps.zoom.max>caps.zoom.min);
+  if(zNative){sl.min=caps.zoom.min;sl.max=Math.min(caps.zoom.max,8);sl.step=caps.zoom.step||0.1}else{sl.min=1;sl.max=4;sl.step=0.1}
+  setZoom(+sl.min);
   try{if(caps.focusMode&&caps.focusMode.includes("continuous"))await tr.applyConstraints({advanced:[{focusMode:"continuous"}]})}catch(e){}
   const c=document.createElement("canvas");c.width=64;c.height=48;const cx=c.getContext("2d",{willReadFrequently:true});
   camTimer=setInterval(()=>{
     if(!vid.videoWidth)return;
     cx.drawImage(vid,0,0,64,48);const d=cx.getImageData(0,0,64,48).data;let t=0;for(let i=0;i<d.length;i+=4)t+=d[i]*.3+d[i+1]*.59+d[i+2]*.11;t/=d.length/4;
-    if(!curPage&&!queue.length&&!pendingRetake)$("camSub").textContent=t<70?"Λίγο φως. Πλησίασε σε φως ή άναψε το φακό.":t>235?"Πολύ έντονο φως ή αντανάκλαση.":"";
+    if(!curPage&&!queue.length&&$("camKeep").hidden)$("camSub").textContent=t<70?"Λίγο φως. Πλησίασε σε φως ή άναψε το φακό.":t>235?"Πολύ έντονο φως ή αντανάκλαση.":"";
   },700);
 }
 function closeCam(){
+  vid.style.transform="";
   clearInterval(camTimer);camTimer=null;
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
   vid.srcObject=null;ov.hidden=true;document.body.style.overflow="";
 }
 $("camDone").onclick=closeCam;
 $("camTorch").onclick=async()=>{try{torchOn=!torchOn;await stream.getVideoTracks()[0].applyConstraints({advanced:[{torch:torchOn}]});$("camTorch").textContent=torchOn?"Φακός ON":"Φακός"}catch(e){torchOn=false}};
+let lastBad=null;
 $("camShot").onclick=()=>{
   if(!stream||!vid.videoWidth)return;
-  const c=document.createElement("canvas");c.width=vid.videoWidth;c.height=vid.videoHeight;c.getContext("2d").drawImage(vid,0,0);
+  if(queue.length+(curPage?1:0)>=40){camSay("Περίμενε λίγο, διαβάζονται ακόμα οι προηγούμενες σελίδες.","warn");return}
+  const dz=zNative?1:zoom;/* phones without real zoom: crop the middle of the frame */
+  const W=vid.videoWidth/dz,H=vid.videoHeight/dz,sx=(vid.videoWidth-W)/2,sy=(vid.videoHeight-H)/2,k=Math.min(1,2800/Math.max(W,H));
+  const c=document.createElement("canvas");c.width=Math.round(W*k);c.height=Math.round(H*k);
+  const cx=c.getContext("2d",{willReadFrequently:true});cx.drawImage(vid,sx,sy,W,H,0,0,c.width,c.height);
+  let qc={bad:false};try{qc=quickCheck(cx,c.width,c.height)}catch(e){console.warn(e)}
   c.toBlob(b=>{
     c.width=c.height=0;if(!b)return;
-    const rid=pendingRetake;pendingRetake=null;
-    enqueue([new File([b],"p"+Date.now()+".jpg",{type:"image/jpeg"})],rid);
-    camSay("Διαβάζω τη σελίδα… Μπορείς να γυρίσεις σελίδα και να τραβήξεις την επόμενη.","hint");
-  },"image/jpeg",0.92);
+    const file=new File([b],"p"+Date.now()+".jpg",{type:"image/jpeg"});
+    const n=state.pages.length+1;
+    if(qc.bad){lastBad=file;camSay("Σελίδα "+n+": "+qc.msg+" Τράβηξέ την ξανά.","warn");$("camSub").textContent="Δεν την κράτησα. Αν είναι εντάξει όπως είναι, πάτα το κουμπί παρακάτω.";$("camKeep").hidden=false;try{navigator.vibrate&&navigator.vibrate([150,80,150])}catch(e){}return}
+    lastBad=null;$("camKeep").hidden=true;$("camSub").textContent="";
+    enqueue([file],null,true);
+    camSay("Σελίδα "+n+" πάρθηκε. Γύρνα σελίδα και τράβηξε την επόμενη. Διαβάζεται στο παρασκήνιο.","ok");
+  },"image/jpeg",0.85);
   try{navigator.vibrate&&navigator.vibrate(30)}catch(e){}
   vid.style.opacity=".4";setTimeout(()=>vid.style.opacity="",120);
 };
@@ -845,10 +894,9 @@ function camProg(pc,rem,n,idx){
 }
 function camVerdict(text,warn){
   if(!camOpen())return;
-  $("camBarW").hidden=true;camSay(text,warn?"warn":"ok");$("camSub").textContent=warn?"Η επόμενη φωτογραφία θα αντικαταστήσει αυτή τη σελίδα.":"";
-  $("camKeep").hidden=!warn;
+  $("camBarW").hidden=true;camSay(text,warn?"warn":"ok");$("camSub").textContent=warn?"Θα τη βρεις στη λίστα με την ένδειξη «Έλεγξε» για να την ξαναβγάλεις αργότερα.":"";
 }
-$("camKeep").onclick=()=>{pendingRetake=null;$("camKeep").hidden=true;$("camSub").textContent="";camSay("Εντάξει, κρατάω τη σελίδα όπως είναι. Πήγαινε στην επόμενη.","ok")};
+$("camKeep").onclick=()=>{$("camKeep").hidden=true;$("camSub").textContent="";if(lastBad){const n=state.pages.length+1;enqueue([lastBad],null,true);lastBad=null;camSay("Σελίδα "+n+" κρατήθηκε όπως είναι. Πήγαινε στην επόμενη.","ok")}};
 
 /* ---------- start ---------- */
 try{const bar=document.querySelector(".bar");new ResizeObserver(()=>{document.body.style.paddingBottom=(bar.offsetHeight+24)+"px"}).observe(bar)}catch(e){}
@@ -894,6 +942,18 @@ $("keyTest").onclick=testKey;
 $("openKey").onclick=()=>{$("setd").open=true;$("setd").scrollIntoView({behavior:"smooth"});$("key").focus()};
 $("keyDel").onclick=()=>{gKey="";LS.set("sb-key","");$("key").value="";$("keyMsg").textContent="Το κλειδί σβήστηκε από το κινητό.";opts.engine="local";$("eng").value="local";save();getWorker().then(engState).catch(()=>{})};
 $("model").onchange=e=>{opts.model=e.target.value;modelList=null;save()};
+(async()=>{
+  const left=await qall();if(!left.length)return;
+  left.sort((a,b)=>String(a.id).localeCompare(String(b.id),undefined,{numeric:true}));
+  let n=0;for(const {id,rec} of left){
+    if(!rec||!rec.blob)continue;n++;
+    const f=new File([rec.blob],"r"+id+".jpg",{type:"image/jpeg"});
+    if(rec.rid&&state.pages.some(x=>x.id===rec.rid)){enqueue([f],rec.rid,true)}
+    else if(state.pages.some(x=>x.id===id)){qdel(id)}
+    else enqueue([f],null,true,id);
+  }
+  if(n)setNote("Συνεχίζω την ανάγνωση "+n+(n===1?" σελίδας":" σελίδων")+" που είχαν μείνει.");
+})();
 if(gemOn()){engState();fillModels().catch(()=>{})}else{setEngine("Η αναγνώριση κειμένου φορτώνει…","busy");getWorker().then(engState).catch(()=>{})}
 })();
 </script>
