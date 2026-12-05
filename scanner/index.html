@@ -442,7 +442,11 @@ function tidy(t){return String(t||"").replace(/^```[a-z]*\n?|\n?```$/g,"").repla
 const gemOn=()=>opts.engine==="gemini"&&gKey&&!gOff;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function gfetch(path,init){
-  const r=await fetch(API+path,{...init,headers:{...(init&&init.headers||{}),"x-goog-api-key":gKey}});
+  const ac=new AbortController();const to=setTimeout(()=>ac.abort(),90000);
+  let r;
+  try{r=await fetch(API+path,{...init,signal:ac.signal,headers:{...(init&&init.headers||{}),"x-goog-api-key":gKey}})}
+  catch(err){clearTimeout(to);throw {code:"net",status:0,msg:ac.signal.aborted?"καμία απάντηση σε 90 δευτερόλεπτα":String(err&&err.message||err)}}
+  clearTimeout(to);
   if(r.ok)return r.json();
   let j=null;try{j=await r.json()}catch(e){}
   const msg=(j&&j.error&&j.error.message)||"";
@@ -466,11 +470,12 @@ async function fillModels(){
   sel.value=names.includes(opts.model)?opts.model:"";
   return names;
 }
+let modelList=null,modelIdx=0;
 async function pickModel(){
   if(opts.model)return opts.model;
-  if(!pickModel.c)pickModel.c=(await listModels())[0];
-  if(!pickModel.c)throw {code:"http",msg:"no model"};
-  return pickModel.c;
+  if(!modelList){modelList=await listModels();modelIdx=0}
+  if(!modelList.length)throw {code:"http",msg:"δεν βρέθηκε μοντέλο"};
+  return modelList[Math.min(modelIdx,modelList.length-1)];
 }
 async function geminiRead(p){
   const cv=await prep(p.file,true);p.q=cv.q;
@@ -482,7 +487,7 @@ async function geminiRead(p){
   if(!blob)throw {code:"http"};
   const b64=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(String(f.result).split(",")[1]);f.onerror=no;f.readAsDataURL(blob)});
   p.stage="wait";
-  const model=await pickModel();
+  let model=await pickModel();
   for(let tr=0;;tr++){
     const gap=7000-(Date.now()-lastCall);if(gap>0)await wait(gap);/* stay under about 8 pages a minute */
     lastCall=Date.now();
@@ -495,6 +500,8 @@ async function geminiRead(p){
       return t;
     }catch(e){
       if(e&&e.code==="rate"&&tr<2){p.stage="wait";await wait(25000);continue}
+      if(e&&(e.status===500||e.status===503||e.code==="net")&&tr<2){p.stage="wait";await wait(8000);continue}
+      if(e&&e.code==="http"&&(e.status===404||e.status===400)&&!opts.model&&modelList&&modelIdx<Math.min(3,modelList.length-1)){modelIdx++;model=await pickModel();continue}
       throw e;
     }
   }
@@ -610,7 +617,7 @@ async function run(){
             else if(c==="daily"){gOff=true;setEngine("Τέλος το ημερήσιο δωρεάν όριο της Google. Διαβάζω στο κινητό.","err");setNote("Τελείωσε το ημερήσιο δωρεάν όριο της Google. Συνεχίζω στο κινητό, με χαμηλότερη ακρίβεια. Αύριο ξαναδουλεύει το Gemini.")}
             else if(c==="rate"){setNote("Η Google καθυστερεί. Αυτή η σελίδα διαβάστηκε στο κινητό.")}
             else if(!navigator.onLine){setNote("Δεν υπάρχει ίντερνετ. Αυτή η σελίδα διαβάστηκε στο κινητό.")}
-            else setNote("Το Gemini δεν απάντησε. Αυτή η σελίδα διαβάστηκε στο κινητό.");
+            else setNote("Το Gemini δεν απάντησε ("+((e&&e.status)||"δίκτυο")+": "+String((e&&e.msg)||e&&e.message||e).slice(0,160)+"). Αυτή η σελίδα διαβάστηκε στο κινητό.");
             await localRead(p);p.viaG=false;
           }
         }else await localRead(p);
@@ -859,17 +866,34 @@ function engState(){
 }
 const workerOkNow=()=>!!worker;
 $("eng").onchange=e=>{opts.engine=e.target.value;gOff=false;save();setNote("");if(gemOn())engState();else getWorker().then(engState).catch(()=>{})};
-$("key").onchange=async e=>{gKey=e.target.value.trim();LS.set("sb-key",gKey);gOff=false;pickModel.c=null;$("keyMsg").textContent="";if(gKey){opts.engine="gemini";$("eng").value="gemini";save();await testKey()}else engState()};
+$("key").onchange=async e=>{gKey=e.target.value.trim();LS.set("sb-key",gKey);gOff=false;modelList=null;$("keyMsg").textContent="";if(gKey){opts.engine="gemini";$("eng").value="gemini";save();await testKey()}else engState()};
 async function testKey(){
   const m=$("keyMsg");if(!gKey){m.textContent="Δεν υπάρχει κλειδί.";return}
   m.textContent="Έλεγχος…";
-  try{const n=await fillModels();m.textContent=n.length?"Το κλειδί δουλεύει. Θα χρησιμοποιηθεί το "+(opts.model||n[0])+".":"Το κλειδί δουλεύει, αλλά δεν βρέθηκε κατάλληλο μοντέλο.";engState()}
-  catch(e){m.textContent=e&&e.code==="key"?"Το κλειδί δεν έγινε δεκτό. Έλεγξε ότι το αντέγραψες ολόκληρο.":"Δεν έγινε σύνδεση με τη Google ("+((e&&e.status)||"δίκτυο")+").";}
+  try{
+    const n=await fillModels();modelList=n;modelIdx=0;
+    if(!n.length){m.textContent="Το κλειδί δουλεύει, αλλά δεν βρέθηκε κατάλληλο μοντέλο.";return}
+    let mod=opts.model||n[modelIdx]||n[0];const t0=Date.now();
+    m.textContent="Το κλειδί δουλεύει. Δοκιμάζω ανάγνωση με το "+mod+"…";
+    /* real test: a tiny picture with text, exactly like a page */
+    const c=document.createElement("canvas");c.width=300;c.height=90;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,300,90);x.fillStyle="#000";x.font="40px serif";x.fillText("Ἡ μάχη 1944",12,58);
+    const b64=c.toDataURL("image/jpeg",0.9).split(",")[1];
+    let j;
+    for(;;){
+      try{j=await gfetch("models/"+mod+":generateContent",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({contents:[{role:"user",parts:[{text:"Transcribe the text in the image. Output only the text."},{inline_data:{mime_type:"image/jpeg",data:b64}}]}],generationConfig:{temperature:0}})});break}
+      catch(er){if(!opts.model&&er&&(er.status===404||er.status===400)&&modelIdx<Math.min(3,n.length-1)){modelIdx++;mod=n[modelIdx];m.textContent="Δοκιμάζω το "+mod+"…";continue}throw er}
+    }
+    const t=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts||[]).map(z=>z.text||"").join("").trim();
+    m.textContent="Όλα δουλεύουν. Το "+mod+" απάντησε σε "+((Date.now()-t0)/1000).toFixed(1)+" δευτ. και διάβασε: «"+t+"»";
+    engState();
+  }catch(e){
+    m.textContent=e&&e.code==="key"?"Το κλειδί δεν έγινε δεκτό. Έλεγξε ότι το αντέγραψες ολόκληρο.":"Πρόβλημα με τη Google ("+((e&&e.status)||"δίκτυο")+": "+String((e&&e.msg)||e&&e.message||e).slice(0,200)+").";
+  }
 }
 $("keyTest").onclick=testKey;
 $("openKey").onclick=()=>{$("setd").open=true;$("setd").scrollIntoView({behavior:"smooth"});$("key").focus()};
 $("keyDel").onclick=()=>{gKey="";LS.set("sb-key","");$("key").value="";$("keyMsg").textContent="Το κλειδί σβήστηκε από το κινητό.";opts.engine="local";$("eng").value="local";save();getWorker().then(engState).catch(()=>{})};
-$("model").onchange=e=>{opts.model=e.target.value;pickModel.c=null;save()};
+$("model").onchange=e=>{opts.model=e.target.value;modelList=null;save()};
 if(gemOn()){engState();fillModels().catch(()=>{})}else{setEngine("Η αναγνώριση κειμένου φορτώνει…","busy");getWorker().then(engState).catch(()=>{})}
 })();
 </script>
