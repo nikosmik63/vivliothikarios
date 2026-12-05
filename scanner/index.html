@@ -1,0 +1,765 @@
+<!doctype html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a6a86">
+<title>Σαρωτής Βιβλίου</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;700&family=Noto+Serif:wght@400&display=swap">
+<style>
+/* Layout: one narrow column built for a thumb. Capture on top, recent pages in the middle, a sticky "finish" bar at the bottom. */
+:root{
+  --bg:#f2f5f6; --surface:#ffffff; --line:#d7dee2; --ink:#12202a; --mute:#5b6b76;
+  --accent:#0a6a86; --accent-ink:#ffffff; --good:#17713a; --warn:#a85b00; --bad:#b3261e;
+  --sans:"Noto Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --serif:"Noto Serif",Georgia,"Times New Roman",serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0e1a21; --surface:#15252e; --line:#294049; --ink:#e7eef2; --mute:#93a6b1;
+  --accent:#4cc3e0; --accent-ink:#06222b; --good:#5fd18a; --warn:#f0b44c; --bad:#ff8a80; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0e1a21; --surface:#15252e; --line:#294049; --ink:#e7eef2; --mute:#93a6b1;
+  --accent:#4cc3e0; --accent-ink:#06222b; --good:#5fd18a; --warn:#f0b44c; --bad:#ff8a80; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.45;
+  padding-block:20px 120px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+main{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+h1{font-size:1.5rem;line-height:1.2;margin:0;font-weight:700;text-wrap:balance}
+.sub{margin:4px 0 0;color:var(--mute);font-size:.9rem}
+label.f{display:flex;flex-direction:column;gap:6px;font-size:.8rem;font-weight:500;color:var(--mute);letter-spacing:.02em}
+input[type=text],select,textarea{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px;width:100%;min-width:0}
+input[type=text]{font-size:1rem}
+button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:12px 14px;min-height:48px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+.cap{display:grid;grid-template-columns:2fr 1fr;gap:10px}
+.btn-main{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700;font-size:1.15rem;min-height:72px;display:flex;align-items:center;justify-content:center;gap:10px}
+.btn-main svg{flex:none}
+.btn-alt{display:flex;align-items:center;justify-content:center;text-align:center;font-size:.95rem;min-height:72px}
+.note{font-size:.85rem;color:var(--mute);margin:0}
+.engine{display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--mute)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--mute);flex:none}
+.dot.ok{background:var(--good)} .dot.busy{background:var(--warn)} .dot.err{background:var(--bad)}
+.prog{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.bar-t{height:10px;border-radius:999px;background:var(--line);overflow:hidden}
+.bar-f{height:100%;width:0;background:var(--accent);border-radius:999px;transition:width .4s ease}
+.prog b{font-variant-numeric:tabular-nums}
+.prog p{margin:0;font-size:.9rem;font-variant-numeric:tabular-nums}
+.verdict{border:1px solid var(--good);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px;background:var(--surface)}
+.verdict.warn{border-color:var(--warn)}
+.verdict p{margin:0;font-weight:500}
+.verdict .vt{font-size:1.05rem}
+.verdict.ok .vt{color:var(--good)} .verdict.warn .vt{color:var(--warn)}
+.stats{display:flex;gap:18px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.stats b{font-size:1.35rem;font-weight:700}
+.stats span{display:block;font-size:.75rem;color:var(--mute);letter-spacing:.03em;text-transform:uppercase}
+ul.pages{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.row{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.rowmain{width:100%;border:0;border-radius:0;background:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;text-align:left;padding:10px 12px;min-height:56px}
+.n{font-variant-numeric:tabular-nums;font-weight:700;min-width:2.2ch;text-align:right}
+.snip{font-family:var(--serif);font-size:.9rem;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tag{font-size:.75rem;font-weight:500;padding:3px 8px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
+.tag.ok{color:var(--good)} .tag.warn{color:var(--warn)} .tag.busy{color:var(--accent)} .tag.err{color:var(--bad)} .tag.q{color:var(--mute)}
+.edit{padding:0 12px 12px;display:flex;flex-direction:column;gap:10px}
+.edit textarea{font-family:var(--serif);font-size:.95rem;line-height:1.55;min-height:220px;resize:vertical}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.acts button{min-height:44px;padding:8px 12px;font-size:.9rem}
+.acts .danger{color:var(--bad);margin-left:auto}
+.more{align-self:center;background:none;border:0;color:var(--accent);text-decoration:underline;min-height:44px}
+.empty{border:1px dashed var(--line);border-radius:10px;padding:22px 16px;color:var(--mute);text-align:center;font-size:.95rem}
+details{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:0 14px}
+summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weight:500}
+.opts{display:flex;flex-direction:column;gap:14px;padding:4px 0 16px}
+.chk{display:flex;gap:10px;align-items:flex-start;font-size:.95rem}
+.chk input{width:22px;height:22px;margin:1px 0 0;flex:none}
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);
+  padding-top:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom,0px));padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.bar-in{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:8px}
+.btn-fin{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:700;font-size:1.05rem;min-height:56px;width:100%}
+.res{background:var(--surface);border:1px solid var(--good);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.res button{background:var(--good);color:var(--bg);border-color:var(--good);font-weight:700}
+.msg{font-size:.9rem;color:var(--warn);margin:0}
+.new{background:none;border:0;color:var(--mute);text-decoration:underline;min-height:44px;align-self:flex-start;padding-left:0}
+@media (max-width:420px){.cap{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:no-preference){.dot.busy{animation:p 1s infinite alternate}@keyframes p{to{opacity:.3}}}
+[hidden]{display:none!important}
+body{margin:0}
+/* live camera */
+.cam{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column;color:#fff}
+.cam video{flex:1;min-height:0;width:100%;object-fit:cover;background:#000}
+.cam-top{position:absolute;left:0;right:0;top:0;padding:calc(10px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-left,0px)) 10px max(12px,env(safe-area-inset-right,0px));background:linear-gradient(#000c,#0000);display:flex;flex-direction:column;gap:6px}
+.cam-msg{font-size:1.05rem;font-weight:700;line-height:1.3;text-shadow:0 1px 3px #000}
+.cam-msg.ok{color:#7ee2a0}.cam-msg.warn{color:#ffd27a}.cam-msg.hint{color:#fff}
+.cam-bar{height:6px;border-radius:99px;background:#fff3;overflow:hidden}.cam-bar i{display:block;height:100%;width:0;background:#4cc3e0;transition:width .4s}
+.cam-sub{font-size:.85rem;opacity:.9}
+.cam-bot{position:absolute;left:0;right:0;bottom:0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));background:linear-gradient(#0000,#000c);display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}
+.shutter{width:76px;height:76px;border-radius:50%;border:5px solid #fff;background:#ffffff40;padding:0;min-height:0}
+.shutter:active{background:#fff}
+.cam-bot button.t{background:#0008;color:#fff;border:1px solid #fff5;min-height:48px;padding:8px 14px}
+.cam-bot .l{justify-self:start}.cam-bot .r{justify-self:end}
+.cam-frame{position:absolute;inset:18% 8% 22% 8%;border:2px dashed #fff6;border-radius:8px;pointer-events:none}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Σαρωτής Βιβλίου</h1>
+    <p class="sub">Τράβηξε σελίδες, κράτα μόνο το κείμενο, βγάλε PDF για το NotebookLM.</p>
+  </header>
+
+  <label class="f" for="title">Τίτλος βιβλίου
+    <input id="title" type="text" placeholder="π.χ. Ιστορία της Κρήτης" autocomplete="off">
+  </label>
+
+  <section class="cap" aria-label="Λήψη σελίδων">
+    <button id="btnCam" class="btn-main" type="button">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+      Φωτογράφισε σελίδα
+    </button>
+    <button id="btnGal" class="btn-alt" type="button">Από τη συλλογή<br>(πολλές μαζί)</button>
+  </section>
+  <input id="cam" type="file" accept="image/*" capture="environment" hidden>
+  <input id="gal" type="file" accept="image/*" multiple hidden>
+  <input id="retake" type="file" accept="image/*" capture="environment" hidden>
+
+  <p class="note">Οι φωτογραφίες δεν αποθηκεύονται και δεν φεύγουν από το κινητό σου. Μένει μόνο το κείμενο, στο κινητό.</p>
+  <div class="engine"><span id="dot" class="dot"></span><span id="engine">Η αναγνώριση κειμένου φορτώνει…</span></div>
+
+  <section id="prog" class="prog" aria-live="polite" hidden>
+    <p id="progMain"></p>
+    <div class="bar-t"><div id="progBar" class="bar-f"></div></div>
+    <p id="progQ" class="note"></p>
+  </section>
+
+  <section id="verdict" class="verdict" role="status" aria-live="assertive" hidden>
+    <p id="vtext" class="vt"></p>
+    <button id="vretake" type="button" hidden>Ξανά φωτογραφία αυτής της σελίδας</button>
+  </section>
+
+  <section class="stats" aria-label="Σύνοψη">
+    <div><b id="sPages">0</b><span>σελίδες</span></div>
+    <div><b id="sWords">0</b><span>λέξεις</span></div>
+    <div><b id="sLow">0</b><span>να ελεγχθούν</span></div>
+  </section>
+  <p id="warn" class="msg" hidden></p>
+  <button id="retry" type="button" hidden>Δοκίμασε ξανά</button>
+
+  <ul id="list" class="pages"></ul>
+  <button id="more" class="more" type="button" hidden></button>
+
+  <details>
+    <summary>Ρυθμίσεις</summary>
+    <div class="opts">
+      <label class="f" for="lang">Γλώσσα βιβλίου
+        <select id="lang">
+          <option value="grc+eng">Πολυτονικό (παλιά βιβλία)</option>
+          <option value="ell+eng">Μονοτονικό, ελληνικά και αγγλικά</option>
+          <option value="ell">Μόνο μονοτονικά ελληνικά</option>
+          <option value="eng">Μόνο αγγλικά</option>
+        </select>
+      </label>
+      <label class="chk"><input id="oNums" type="checkbox" checked> Αφαίρεση αριθμού σελίδας πάνω και κάτω</label>
+      <label class="chk"><input id="oJoin" type="checkbox" checked> Ένωση γραμμών σε παραγράφους</label>
+      <label class="chk"><input id="oDehy" type="checkbox" checked> Ένωση λέξεων που κόβονται στο τέλος γραμμής</label>
+      <label class="chk"><input id="oSplit" type="checkbox" checked> Αν η φωτογραφία έχει δύο σελίδες, χώρισέ τες</label>
+      <label class="chk"><input id="oMarks" type="checkbox"> Σήμανση «σελίδα Ν» στο PDF</label>
+    </div>
+  </details>
+  <details>
+    <summary>Συμβουλές για καλύτερο αποτέλεσμα</summary>
+    <div class="opts note">
+      Ιδανικά μία σελίδα ανά φωτογραφία. Αν βγάλεις δύο μαζί, η εφαρμογή τις χωρίζει στη μέση. Κράτα το κινητό παράλληλο στη σελίδα, με όλη τη σελίδα στο κάδρο.<br>
+      Φως από το πλάι ή από πάνω, χωρίς να πέφτει η σκιά του κινητού.<br>
+      Πίεσε τη ράχη του βιβλίου ώστε το κείμενο να μη καμπυλώνει.<br>
+      Αν μια σελίδα βγει με «Έλεγξε», άνοιξέ την και φωτογράφισέ την ξανά.
+    </div>
+  </details>
+  <button id="reset" class="new" type="button">Νέο βιβλίο (σβήνει τα τωρινά κείμενα)</button>
+</main>
+
+<div class="bar"><div class="bar-in">
+  <div id="res" class="res" hidden></div>
+  <button id="finish" class="btn-fin" type="button" disabled>Τελείωσα, φτιάξε PDF</button>
+</div></div>
+
+<div id="camov" class="cam" hidden>
+  <video id="vid" playsinline muted autoplay></video>
+  <div class="cam-frame"></div>
+  <div class="cam-top">
+    <div id="camMsg" class="cam-msg hint">Κράτα το κινητό πάνω από τη σελίδα και πάτα το κουμπί.</div>
+    <div class="cam-bar" id="camBarW" hidden><i id="camBar"></i></div>
+    <div id="camSub" class="cam-sub"></div>
+    <button id="camKeep" class="t" type="button" hidden style="align-self:flex-start;background:#0008;color:#fff;border:1px solid #fff5;min-height:40px;padding:6px 12px">Κράτα τη σελίδα όπως είναι</button>
+  </div>
+  <div class="cam-bot">
+    <button id="camTorch" class="t l" type="button" hidden>Φακός</button>
+    <button id="camShot" class="shutter" type="button" aria-label="Φωτογράφισε"></button>
+    <button id="camDone" class="t r" type="button">Κλείσιμο</button>
+  </div>
+</div>
+
+<script src="ocr/tesseract.min.js"></script>
+<script src="ocr/pdf-lib.min.js"></script>
+<script src="ocr/fontkit.umd.min.js"></script>
+<script>
+(function(){
+"use strict";
+const $=id=>document.getElementById(id);
+const LS={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}};
+const tick=()=>new Promise(r=>setTimeout(r,0));
+let uidn=Date.now();const uid=()=>"p"+(uidn++);
+
+let state={title:"",pages:[]};
+let opts={lang:"grc+eng",nums:true,join:true,dehy:true,marks:false,split:true};
+let note="";
+let openId=null,showAll=false,confirmId=null,retakeId=null,saveFail=false;
+
+/* ---------- storage of text only ---------- */
+let saveT=null;
+function save(){clearTimeout(saveT);saveT=setTimeout(()=>{
+  const done=state.pages.filter(p=>p.st==="done").map(p=>({id:p.id,text:p.text,conf:p.conf}));
+  saveFail=!LS.set("sb-book",JSON.stringify({title:state.title,pages:done}));
+  LS.set("sb-opts",JSON.stringify(opts));
+  showWarn();
+},350)}
+function load(){
+  try{const b=JSON.parse(LS.get("sb-book")||"null");if(b){state.title=b.title||"";state.pages=(b.pages||[]).map(p=>({id:p.id,text:p.text,conf:p.conf,st:"done"}))}}catch(e){}
+  try{const o=JSON.parse(LS.get("sb-opts")||"null");if(o)Object.assign(opts,o)}catch(e){}
+}
+function showWarn(){const w=$("warn");const t=saveFail?"Δεν χωράει άλλη αποθήκευση στο κινητό. Φτιάξε το PDF τώρα για να μη χαθεί δουλειά.":note;w.hidden=!t;w.textContent=t;
+  const n=state.pages.filter(p=>p.st==="error"&&p.file).length;$("retry").hidden=!n;$("retry").textContent="Δοκίμασε ξανά "+n+(n===1?" σελίδα":" σελίδες")+" με σφάλμα"}
+function setNote(t){note=t;showWarn()}
+
+/* ---------- text cleaning ---------- */
+function clean(raw){
+  let lines=String(raw||"").replace(/\r/g,"").replace(/\u00ad/g,"").replace(/\u00b5/g,"\u03bc").split("\n").map(l=>l.replace(/[ \t]+/g," ").trim());
+  lines=lines.map(l=>/[\p{L}\p{N}]/u.test(l)?l:"");
+  while(lines.length&&!lines[0])lines.shift();
+  while(lines.length&&!lines[lines.length-1])lines.pop();
+  if(opts.nums){
+    const isNum=l=>/^[-–—\s]*\d{1,4}[-–—\s]*$/.test(l);
+    if(lines.length&&isNum(lines[0])){lines.shift();while(lines.length&&!lines[0])lines.shift()}
+    if(lines.length&&isNum(lines[lines.length-1])){lines.pop();while(lines.length&&!lines[lines.length-1])lines.pop()}
+  }
+  const paras=[];let cur=[];
+  for(const l of lines){if(l)cur.push(l);else if(cur.length){paras.push(cur);cur=[]}}
+  if(cur.length)paras.push(cur);
+  const out=paras.map(ls=>{
+    if(!opts.join)return ls.join("\n");
+    let acc="";
+    for(const l of ls){
+      if(!acc){acc=l;continue}
+      if(opts.dehy&&/[\p{L}][-‐‑¬]$/u.test(acc)&&/^\p{Ll}/u.test(l))acc=acc.slice(0,-1)+l;
+      else acc+=" "+l;
+    }
+    return acc;
+  });
+  return out.join("\n\n");
+}
+
+/* ---------- image preparation (flatten shadows, boost contrast) ---------- */
+async function loadBitmap(file){
+  try{return await createImageBitmap(file,{imageOrientation:"from-image"})}catch(e){}
+  const url=URL.createObjectURL(file);
+  try{const img=new Image();img.src=url;await img.decode();return img}finally{setTimeout(()=>URL.revokeObjectURL(url),2000)}
+}
+function otsu(vals){
+  const hist=new Float64Array(256);let n=0;
+  for(let i=0;i<vals.length;i++){const v=vals[i];if(v>=0){hist[v|0]++;n++}}
+  let sum=0;for(let i=0;i<256;i++)sum+=i*hist[i];
+  let wB=0,sB=0,best=-1,t=127,mB=0,mF=0;
+  for(let i=0;i<256;i++){
+    wB+=hist[i];if(!wB)continue;const wF=n-wB;if(!wF)break;
+    sB+=i*hist[i];const m1=sB/wB,m2=(sum-sB)/wF;const v=wB*wF*(m1-m2)*(m1-m2);
+    if(v>best){best=v;t=i;mB=m1;mF=m2}
+  }
+  return {t,lo:mB,hi:mF};
+}
+/* find the bright page in the photo and return its four corners (tl,tr,br,bl) in full-size pixels, or null */
+function findPage(gray,w,h){
+  const k=320/Math.max(w,h),sw=Math.max(16,Math.round(w*k)),sh=Math.max(16,Math.round(h*k));
+  const acc=new Float32Array(sw*sh),cnt=new Uint16Array(sw*sh);
+  for(let y=0;y<h;y++){const row=Math.min(sh-1,(y*sh/h)|0)*sw;for(let x=0;x<w;x++){const q=row+Math.min(sw-1,(x*sw/w)|0);acc[q]+=gray[y*w+x];cnt[q]++}}
+  const small=new Uint8Array(sw*sh);for(let i=0;i<small.length;i++)small[i]=cnt[i]?acc[i]/cnt[i]:0;
+  const o1=otsu(small);
+  let mask=new Uint8Array(sw*sh);for(let i=0;i<mask.length;i++)mask[i]=small[i]>o1.t?1:0;
+  const bright=new Int16Array(sw*sh);let area1=0;
+  for(let i=0;i<mask.length;i++){if(mask[i]){bright[i]=small[i];area1++}else bright[i]=-1}
+  const o2=otsu(bright);
+  if(o2.hi-o2.lo>45){let a2=0;const m2=new Uint8Array(sw*sh);for(let i=0;i<m2.length;i++)if(mask[i]&&small[i]>o2.t){m2[i]=1;a2++}if(a2>0.25*sw*sh)mask=m2}
+  /* largest connected blob */
+  const lab=new Int32Array(sw*sh),stack=new Int32Array(sw*sh);let bestL=0,bestN=0,L=0;
+  for(let i=0;i<mask.length;i++){
+    if(!mask[i]||lab[i])continue;L++;let sp=0,n=0;stack[sp++]=i;lab[i]=L;
+    while(sp){const c=stack[--sp];n++;const x=c%sw,y=(c/sw)|0;
+      if(x>0&&mask[c-1]&&!lab[c-1]){lab[c-1]=L;stack[sp++]=c-1}
+      if(x<sw-1&&mask[c+1]&&!lab[c+1]){lab[c+1]=L;stack[sp++]=c+1}
+      if(y>0&&mask[c-sw]&&!lab[c-sw]){lab[c-sw]=L;stack[sp++]=c-sw}
+      if(y<sh-1&&mask[c+sw]&&!lab[c+sw]){lab[c+sw]=L;stack[sp++]=c+sw}}
+    if(n>bestN){bestN=n;bestL=L}
+  }
+  if(bestN<0.22*sw*sh)return null;
+  let tl,tr,br,bl,mnS=1e9,mxS=-1e9,mnD=1e9,mxD=-1e9;
+  for(let i=0;i<lab.length;i++){if(lab[i]!==bestL)continue;const x=i%sw,y=(i/sw)|0,s=x+y,d=x-y;
+    if(s<mnS){mnS=s;tl=[x,y]}if(s>mxS){mxS=s;br=[x,y]}if(d>mxD){mxD=d;tr=[x,y]}if(d<mnD){mnD=d;bl=[x,y]}}
+  let q=[tl,tr,br,bl].map(p=>[(p[0]+0.5)/k,(p[1]+0.5)/k]);
+  const cx=q.reduce((a,p)=>a+p[0],0)/4,cy=q.reduce((a,p)=>a+p[1],0)/4;
+  q=q.map(p=>[p[0]+(cx-p[0])*0.012,p[1]+(cy-p[1])*0.012]);
+  let ar=0;for(let i=0;i<4;i++){const a=q[i],b=q[(i+1)%4];ar+=a[0]*b[1]-b[0]*a[1]}ar=Math.abs(ar)/2;
+  const e=i=>Math.hypot(q[i][0]-q[(i+1)%4][0],q[i][1]-q[(i+1)%4][1]),m=Math.min(w,h);
+  if(ar<0.18*w*h||e(0)<0.25*m||e(1)<0.25*m||e(2)<0.25*m||e(3)<0.25*m)return null;
+  return q;
+}
+function solveH(dst,src){/* homography mapping dst points to src points */
+  const A=[];for(let i=0;i<4;i++){const [x,y]=dst[i],[u,v]=src[i];
+    A.push([x,y,1,0,0,0,-u*x,-u*y,u]);A.push([0,0,0,x,y,1,-v*x,-v*y,v])}
+  for(let c=0;c<8;c++){let p=c;for(let r=c+1;r<8;r++)if(Math.abs(A[r][c])>Math.abs(A[p][c]))p=r;[A[c],A[p]]=[A[p],A[c]];
+    for(let r=0;r<8;r++){if(r===c)continue;const f=A[r][c]/A[c][c];for(let k=c;k<9;k++)A[r][k]-=f*A[c][k]}}
+  return A.map((r,i)=>r[8]/r[i]);
+}
+function warp(gray,w,h,q){
+  const d=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  let ow=Math.max(d(q[0],q[1]),d(q[3],q[2])),oh=Math.max(d(q[0],q[3]),d(q[1],q[2]));
+  const f=Math.min(2.2,Math.max(0.5,1900/ow),2600/Math.max(ow,oh)>1?Math.min(2.2,Math.max(1,1900/ow)):2600/Math.max(ow,oh));
+  ow=Math.round(ow*f);oh=Math.round(oh*f);
+  const H=solveH([[0,0],[ow,0],[ow,oh],[0,oh]],q);
+  const out=new Uint8ClampedArray(ow*oh);
+  for(let y=0;y<oh;y++)for(let x=0;x<ow;x++){
+    const den=H[6]*x+H[7]*y+1,sx=(H[0]*x+H[1]*y+H[2])/den,sy=(H[3]*x+H[4]*y+H[5])/den;
+    const x0=Math.floor(sx),y0=Math.floor(sy);
+    if(x0<0||y0<0||x0>=w-1||y0>=h-1){out[y*ow+x]=255;continue}
+    const fx=sx-x0,fy=sy-y0,i=y0*w+x0;
+    out[y*ow+x]=gray[i]*(1-fx)*(1-fy)+gray[i+1]*fx*(1-fy)+gray[i+w]*(1-fx)*fy+gray[i+w+1]*fx*fy;
+  }
+  return {G:out,w:ow,h:oh};
+}
+/* photo quality: brightness, glare, contrast, sharpness of the page */
+function measure(g,w,h){
+  const k=Math.max(1,Math.floor(Math.max(w,h)/900)),sw=Math.floor(w/k),sh=Math.floor(h/k);
+  const a=new Float32Array(sw*sh);
+  for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){let t=0;for(let j=0;j<k;j++)for(let i=0;i<k;i++)t+=g[(y*k+j)*w+x*k+i];a[y*sw+x]=t/(k*k)}
+  const hist=new Uint32Array(256);let sum=0,sat=0;
+  for(let i=0;i<a.length;i++){const v=a[i]|0;hist[v]++;sum+=v;if(v>=250)sat++}
+  let c=0,p5=0,p95=255;const n=a.length;
+  for(let i=0;i<256;i++){c+=hist[i];if(c>n*0.02){p5=i;break}}
+  c=0;for(let i=0;i<256;i++){c+=hist[i];if(c>n*0.9){p95=i;break}}
+  /* sharpness: strongest edges of the text, via gradient energy in the darkest 12% of pixels' neighbourhood */
+  let mx=0,cnt=0,acc=0;
+  const edges=[];
+  for(let y=1;y<sh-1;y++)for(let x=1;x<sw-1;x++){const i=y*sw+x;const gx=a[i+1]-a[i-1],gy=a[i+sw]-a[i-sw];const m=Math.abs(gx)+Math.abs(gy);if(m>12)edges.push(m)}
+  edges.sort((p,q)=>p-q);
+  const sharp=edges.length>200?edges[Math.floor(edges.length*0.9)]:0;
+  return {mean:sum/n,glare:sat/n,spread:p95-p5,sharp,edges:edges.length};
+}
+async function prep(file,flat){
+  const bmp=await loadBitmap(file);
+  const bw=bmp.width||bmp.naturalWidth,bh=bmp.height||bmp.naturalHeight;
+  const sc=Math.min(1,3000/Math.max(bw,bh));
+  const w=Math.max(1,Math.round(bw*sc)),h=Math.max(1,Math.round(bh*sc));
+  const src=document.createElement("canvas");src.width=w;src.height=h;
+  const sx=src.getContext("2d",{willReadFrequently:true});
+  sx.drawImage(bmp,0,0,w,h);if(bmp.close)bmp.close();
+  const px=sx.getImageData(0,0,w,h).data;
+  let gray=new Uint8ClampedArray(w*h);
+  for(let i=0,j=0;i<px.length;i+=4,j++)gray[j]=0.299*px[i]+0.587*px[i+1]+0.114*px[i+2];
+  src.width=src.height=0;
+  let gw=w,gh=h,found=false;
+  try{const qd=findPage(gray,w,h);if(qd){const r=warp(gray,w,h,qd);gray=r.G;gw=r.w;gh=r.h;found=true}}catch(e){console.warn("page detect",e)}
+  const q=measure(gray,gw,gh);q.found=found;
+  const cv=document.createElement("canvas");cv.width=gw;cv.height=gh;cv.q=q;
+  const ctx=cv.getContext("2d",{willReadFrequently:true});
+  const img=ctx.createImageData(gw,gh),d=img.data;
+  for(let i=0,j=0;j<gray.length;i+=4,j++){d[i]=d[i+1]=d[i+2]=gray[j];d[i+3]=255}
+  if(flat){/* gentle levels only, for Claude: keep faint text */
+    const hist=new Uint32Array(256);for(let j=0;j<gray.length;j++)hist[gray[j]]++;
+    let c=0,lo=0,hi=255;const n=gray.length;
+    for(let i=0;i<256;i++){c+=hist[i];if(c>n*0.01){lo=i;break}}
+    c=0;for(let i=255;i>=0;i--){c+=hist[i];if(c>n*0.2){hi=i;break}}
+    const span=Math.max(40,hi-lo);
+    for(let i=0;i<d.length;i+=4){let v=(d[i]-lo)/span*255;v=v<0?0:v>255?255:v;d[i]=d[i+1]=d[i+2]=v}
+    ctx.putImageData(img,0,0);return cv;
+  }
+  ctx.putImageData(img,0,0);
+  const small=document.createElement("canvas");
+  small.width=Math.max(8,Math.round(gw/24));small.height=Math.max(8,Math.round(gh/24));
+  const sctx=small.getContext("2d",{willReadFrequently:true});
+  sctx.imageSmoothingQuality="high";sctx.drawImage(cv,0,0,small.width,small.height);
+  const bgc=document.createElement("canvas");bgc.width=gw;bgc.height=gh;
+  const bctx=bgc.getContext("2d",{willReadFrequently:true});
+  bctx.imageSmoothingEnabled=true;bctx.imageSmoothingQuality="high";bctx.drawImage(small,0,0,gw,gh);
+  const bg=bctx.getImageData(0,0,gw,gh).data;
+  for(let i=0;i<d.length;i+=4){
+    const bgv=0.299*bg[i]+0.587*bg[i+1]+0.114*bg[i+2]+1;
+    let v=(d[i]/bgv-0.45)/0.5*255;v=v<0?0:v>255?255:v;d[i]=d[i+1]=d[i+2]=v;
+  }
+  ctx.putImageData(img,0,0);
+  bgc.width=bgc.height=small.width=small.height=0;
+  return cv;
+}
+
+/* ---------- OCR engine ---------- */
+let worker=null,workerLang=null,curPage=null,engineOk=false;
+function setEngine(t,k){$("engine").textContent=t;$("dot").className="dot "+(k||"")}
+async function getWorker(){
+  if(worker&&workerLang===opts.lang)return worker;
+  if(worker){try{await worker.terminate()}catch(e){}worker=null}
+  setEngine("Η αναγνώριση κειμένου φορτώνει…","busy");
+  const base=new URL("ocr/",document.baseURI).href;
+  try{
+    worker=await Tesseract.createWorker(opts.lang,1,{
+      workerPath:base+"worker.min.js",corePath:base,langPath:base,workerBlobURL:false,gzip:true,
+      logger:m=>{if(m.status==="recognizing text"&&curPage){curPage.ocrp=(curPage.ocrBase||0)+m.progress*(curPage.ocrScale||1)}}
+    });
+    await worker.setParameters({user_defined_dpi:"300"});
+  }catch(e){
+    worker=null;console.error(e);
+    setEngine("Δεν φόρτωσε η αναγνώριση κειμένου. Ξαναφόρτωσε τη σελίδα.","err");throw e;
+  }
+  workerLang=opts.lang;engineOk=true;setEngine("Έτοιμο για σάρωση","ok");return worker;
+}
+
+async function localRead(p){
+  const w=await getWorker();
+  const cv=await prep(p.file);
+  p.q=cv.q;
+  p.stage="ocr";p.ocrp=0;p.ocrBase=0;p.ocrScale=1;
+  const parts=[];
+  if(opts.split&&cv.width/cv.height>1.15&&cv.q.found){
+    /* open book: two pages side by side, read each half on its own */
+    const hw=Math.round(cv.width/2),ov=Math.round(cv.width*0.01);
+    p.ocrScale=0.5;
+    for(let k=0;k<2;k++){
+      const c=document.createElement("canvas");const x0=k?hw-ov:0,ww=k?cv.width-hw+ov:hw+ov;c.width=ww;c.height=cv.height;
+      c.getContext("2d").drawImage(cv,x0,0,ww,cv.height,0,0,ww,cv.height);
+      p.ocrBase=k*0.5;
+      const r=await w.recognize(c);c.width=c.height=0;parts.push(r.data);
+    }
+    cv.width=cv.height=0;
+    p.text=parts.map(d=>clean(d.text)).filter(Boolean).join("\n\n");
+    p.conf=Math.round((parts[0].confidence+parts[1].confidence)/2);
+  }else{
+    const {data}=await w.recognize(cv);
+    cv.width=cv.height=0;
+    p.text=clean(data.text);p.conf=Math.round(data.confidence);
+  }
+  p.st="done";
+}
+function retryErrors(){const f=state.pages.filter(p=>p.st==="error"&&p.file);if(!f.length)return;setNote("");for(const p of f){p.st="queued";queue.push(p)}render();run()}
+/* ---------- progress and time estimate ---------- */
+const durs={local:[]};let tickT=null,chars=[];
+const avgDur=()=>{const a=durs.local;return a.length?a.reduce((x,y)=>x+y,0)/a.length/1000:15};
+const avgChars=()=>chars.length?chars.reduce((x,y)=>x+y,0)/chars.length:1500;
+function fmt(sec){sec=Math.max(1,Math.round(sec));if(sec<60)return sec+" δευτ.";const m=Math.floor(sec/60),r=sec%60;return m+" λ. "+(r<10?"0":"")+r+" δευτ."}
+function calcPct(p,el){
+  const est=avgDur();let v=0;
+  if(p.stage==="prep")v=Math.min(9,2+el*2);
+  else if(p.stage==="wait")v=10+40*(1-Math.exp(-el/Math.max(3,est*0.5)));
+  else if(p.stage==="write")v=50+48*Math.min(1,(p.chars||0)/avgChars());
+  else if(p.stage==="ocr")v=10+88*(p.ocrp||0);
+  return Math.min(99,Math.max(p.pct||0,v));
+}
+function paintProg(){
+  const p=curPage,box=$("prog");
+  if(!p){box.hidden=true;return}
+  const el=(Date.now()-p.t0)/1000;p.pct=calcPct(p,el);
+  const pc=Math.round(p.pct),est=avgDur();
+  const rem=p.pct>=60?el*(100-p.pct)/p.pct:Math.max(1,est-el);
+  const idx=state.pages.indexOf(p)+1;
+  box.hidden=false;
+  $("progMain").textContent="";
+  const b=document.createElement("b");b.textContent="Σελίδα "+idx+": "+pc+"%";
+  $("progMain").append(b," · ακόμα περίπου "+fmt(rem));
+  $("progBar").style.width=pc+"%";
+  const n=queue.length;
+  $("progQ").textContent=n?("Σε ουρά "+n+(n===1?" σελίδα":" σελίδες")+" · όλες έτοιμες σε περίπου "+fmt(rem+n*est)):"Τελευταία σελίδα της ουράς";
+  const tg=document.querySelector('[data-id="'+p.id+'"] .tag');if(tg)tg.textContent=pc+"%";
+  camProg(pc,rem,n,idx);
+}
+function startTick(){if(!tickT)tickT=setInterval(paintProg,400)}
+function stopTick(){clearInterval(tickT);tickT=null;$("prog").hidden=true}
+/* ---------- per-page verdict ---------- */
+function issuesOf(p){
+  const q=p.q||{},is=[];
+  if(!p.text.trim())is.push("δεν βρέθηκε κείμενο");
+  if(q.mean<80||q.spread<60)is.push("χρειάζεται περισσότερο φως");
+  if(q.glare>0.08)is.push("υπάρχει αντανάκλαση, γείρε λίγο το κινητό");
+  if(q.sharp<35)is.push("η φωτογραφία είναι θολή, κράτα το κινητό σταθερό ή πλησίασε λίγο");
+  if(q.found===false)is.push("δεν φαίνεται ολόκληρη η σελίδα");
+  const un=(p.text.match(/\[ανάγνωση;\]/g)||[]).length;
+  if(un>=3)is.push(un+" λέξεις δεν διαβάστηκαν");
+  return is;
+}
+let vId=null;
+function showVerdict(p){
+  const is=issuesOf(p),n=state.pages.indexOf(p)+1,box=$("verdict");
+  if(is.length&&p.conf>50)p.conf=50;
+  box.hidden=false;box.className="verdict "+(is.length?"warn":"ok");
+  $("vtext").textContent=is.length?("Σελίδα "+n+": "+is.join(", ")+"."):("Σελίδα "+n+" εντάξει. Πήγαινε στην επόμενη.");
+  vId=is.length?p.id:null;$("vretake").hidden=!is.length;
+  pendingRetake=is.length?p.id:null;
+  camVerdict(is.length?("Σελίδα "+n+": "+is.join(", ")+". Τράβηξέ την ξανά."):("Σελίδα "+n+" εντάξει. Πήγαινε στην επόμενη."),!!is.length);
+  try{navigator.vibrate&&navigator.vibrate(is.length?[200,100,200]:60)}catch(e){}
+}
+$("vretake").onclick=()=>{if(vId){retakeId=vId;$("retake").click()}};
+/* ---------- queue ---------- */
+const queue=[];let running=false;
+function enqueue(files,replaceId){
+  files=[...files];if(!files.length)return;
+  for(const f of files){
+    let p;
+    if(replaceId){p=state.pages.find(x=>x.id===replaceId);if(!p)continue;p.st="queued";p.text="";p.conf=0;replaceId=null}
+    else{p={id:uid(),text:"",conf:0,st:"queued"};state.pages.push(p)}
+    p.file=f;queue.push(p);
+  }
+  showAll=false;render();run();
+}
+async function run(){
+  if(running)return;running=true;
+  let lock=null;try{lock=await navigator.wakeLock?.request("screen")}catch(e){}
+  try{
+    while(queue.length){
+      const p=queue.shift();if(!state.pages.includes(p))continue;
+      $("verdict").hidden=true;p.st="busy";p.pct=0;p.stage="prep";p.chars=0;p.t0=Date.now();curPage=p;render();startTick();paintProg();
+      try{
+        await localRead(p);
+      }catch(e){console.error(e);p.st="error"}
+      if(p.st==="done")p.file=null;
+      if(p.st==="done"){durs.local.push(Date.now()-p.t0);if(durs.local.length>8)durs.local.shift();chars.push(p.text.length);if(chars.length>8)chars.shift()}
+      if(p.st==="done")showVerdict(p);
+      curPage=null;if(!queue.length)stopTick();save();render();await tick();
+    }
+  }finally{running=false;stopTick();try{lock&&lock.release()}catch(e){}}
+}
+
+/* ---------- rendering ---------- */
+const words=t=>(t.match(/\S+/g)||[]).length;
+function tagFor(p){
+  if(p.st==="queued")return["Σε ουρά","q"];
+  if(p.st==="busy")return[(p.pct||0)+"%","busy"];
+  if(p.st==="error")return["Σφάλμα","err"];
+  if(!p.text.trim())return["Κενή","warn"];
+  if(p.conf<65)return["Έλεγξε","warn"];
+  return["Εντάξει","ok"];
+}
+function stats(){
+  const done=state.pages.filter(p=>p.st==="done");
+  let w=0,low=0;for(const p of done){w+=words(p.text);if(p.conf<65||!p.text.trim())low++}
+  $("sPages").textContent=done.length;$("sWords").textContent=w.toLocaleString("el-GR");$("sLow").textContent=low;
+  $("finish").disabled=!done.length||running&&queue.length>0;
+  return w;
+}
+function paintBusy(){
+  const li=document.querySelector('[data-id="'+(curPage&&curPage.id)+'"] .tag');
+  if(li&&curPage)li.textContent=(curPage.pct||0)+"%";
+}
+function render(){
+  stats();showWarn();
+  {const t=state.pages.length?"Επόμενη σελίδα":"Φωτογράφισε σελίδα";const b=$("btnCam");if(b.dataset.t!==t){b.dataset.t=t;b.lastChild.textContent=t}}
+  const ul=$("list");ul.textContent="";
+  const pages=state.pages;
+  if(!pages.length){
+    const e=document.createElement("li");e.className="empty";
+    e.textContent="Δεν υπάρχουν σελίδες ακόμα. Πάτα «Φωτογράφισε σελίδα» και τράβηξε την πρώτη.";
+    ul.appendChild(e);$("more").hidden=true;return;
+  }
+  const LIM=6;
+  const start=showAll?0:Math.max(0,pages.length-LIM);
+  for(let i=start;i<pages.length;i++)ul.appendChild(rowEl(pages[i],i));
+  if(openId){const oi=pages.findIndex(p=>p.id===openId);if(oi>=0&&oi<start)ul.insertBefore(rowEl(pages[oi],oi),ul.firstChild)}
+  const m=$("more");
+  if(pages.length>LIM){m.hidden=false;m.textContent=showAll?"Δείξε μόνο τις τελευταίες":"Δείξε όλες τις "+pages.length+" σελίδες"}else m.hidden=true;
+}
+function rowEl(p,i){
+  const li=document.createElement("li");li.className="row";li.dataset.id=p.id;
+  const b=document.createElement("button");b.type="button";b.className="rowmain";b.dataset.a="toggle";
+  const n=document.createElement("span");n.className="n";n.textContent=i+1;
+  const s=document.createElement("span");s.className="snip";s.textContent=p.st==="done"?(p.text.replace(/\s+/g," ").slice(0,90)||"(χωρίς κείμενο)"):"";
+  const [t,k]=tagFor(p);const tg=document.createElement("span");tg.className="tag "+k;tg.textContent=t;
+  b.append(n,s,tg);li.appendChild(b);
+  if(openId===p.id&&p.st!=="busy"&&p.st!=="queued"){
+    const ed=document.createElement("div");ed.className="edit";
+    const ta=document.createElement("textarea");ta.value=p.text;ta.setAttribute("aria-label","Κείμενο σελίδας "+(i+1));
+    ta.addEventListener("input",()=>{p.text=ta.value;if(p.st!=="done")p.st="done";save();stats()});
+    const ac=document.createElement("div");ac.className="acts";
+    const mk=(a,txt,cls)=>{const x=document.createElement("button");x.type="button";x.dataset.a=a;x.textContent=txt;if(cls)x.className=cls;return x};
+    ac.append(mk("retake","Ξανά φωτογραφία"),mk("up","↑ Πάνω"),mk("down","↓ Κάτω"),mk("del",confirmId===p.id?"Σίγουρα;":"Διαγραφή","danger"));
+    ed.append(ta,ac);li.appendChild(ed);
+  }
+  return li;
+}
+
+/* ---------- events ---------- */
+$("btnCam").onclick=openCam;
+$("btnGal").onclick=()=>$("gal").click();
+$("cam").onchange=e=>{enqueue(e.target.files);e.target.value=""};
+$("gal").onchange=e=>{const f=[...e.target.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));enqueue(f);e.target.value=""};
+$("retake").onchange=e=>{const id=retakeId;retakeId=null;enqueue(e.target.files,id);e.target.value=""};
+$("more").onclick=()=>{showAll=!showAll;render()};
+$("list").addEventListener("click",ev=>{
+  const btn=ev.target.closest("button");if(!btn)return;
+  const li=btn.closest("li");const id=li&&li.dataset.id;const i=state.pages.findIndex(p=>p.id===id);if(i<0)return;
+  const a=btn.dataset.a;
+  if(a==="toggle"){openId=openId===id?null:id;confirmId=null;render()}
+  else if(a==="retake"){retakeId=id;$("retake").click()}
+  else if(a==="up"&&i>0){[state.pages[i-1],state.pages[i]]=[state.pages[i],state.pages[i-1]];save();render()}
+  else if(a==="down"&&i<state.pages.length-1){[state.pages[i+1],state.pages[i]]=[state.pages[i],state.pages[i+1]];save();render()}
+  else if(a==="del"){
+    if(confirmId===id){state.pages.splice(i,1);openId=null;confirmId=null;save();render()}
+    else{confirmId=id;render();setTimeout(()=>{if(confirmId===id){confirmId=null;render()}},3500)}
+  }
+});
+$("title").addEventListener("input",e=>{state.title=e.target.value;save()});
+$("retry").onclick=retryErrors;
+$("lang").onchange=e=>{opts.lang=e.target.value;save();getWorker().catch(()=>{})};
+for(const [id,k] of [["oNums","nums"],["oJoin","join"],["oDehy","dehy"],["oMarks","marks"],["oSplit","split"]])$(id).onchange=e=>{opts[k]=e.target.checked;save()};
+let resetArm=false;
+$("reset").onclick=()=>{
+  if(!resetArm){resetArm=true;$("reset").textContent="Πάτα ξανά για να σβηστούν όλες οι σελίδες";setTimeout(()=>{resetArm=false;$("reset").textContent="Νέο βιβλίο (σβήνει τα τωρινά κείμενα)"},4000);return}
+  resetArm=false;queue.length=0;state={title:"",pages:[]};openId=null;$("title").value="";$("res").hidden=true;
+  $("reset").textContent="Νέο βιβλίο (σβήνει τα τωρινά κείμενα)";save();render();
+};
+
+/* ---------- PDF ---------- */
+let fontBytes=null;
+async function buildPdf(pages,title,first,onProg){
+  const {PDFDocument,rgb}=PDFLib;
+  if(!fontBytes)fontBytes=await (await fetch("ocr/DejaVuSans.ttf")).arrayBuffer();
+  const doc=await PDFDocument.create();doc.registerFontkit(fontkit);
+  const font=await doc.embedFont(fontBytes,{subset:true});
+  let ok=null;try{ok=new Set(font.getCharacterSet())}catch(e){}
+  const fix=t=>{t=t.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,"").replace(/\t/g," ").replace(/[\u2028\u2029]/g," ");
+    if(!ok)return t;let o="";for(const ch of t){o+=(ch==="\n"||ok.has(ch.codePointAt(0)))?ch:"?"}return o};
+  doc.setTitle(title);doc.setCreator("Σαρωτής Βιβλίου");
+  const W=595.28,H=841.89,M=56,FS=11,LH=16,maxW=W-2*M;
+  const ink=rgb(.08,.1,.12),grey=rgb(.45,.5,.55);
+  let pg=doc.addPage([W,H]),y=H-M;
+  const need=h=>{if(y-h<M){pg=doc.addPage([W,H]);y=H-M}};
+  const line=(t,size,color)=>{need(size);pg.drawText(t,{x:M,y:y-size,size,font,color:color||ink});y-=LH*(size/FS)};
+  if(first){line(fix(title),20,ink);y-=12}
+  const wrap=(para)=>{
+    const out=[];let cur="";
+    for(let w of para.split(" ")){
+      if(!w)continue;
+      while(font.widthOfTextAtSize(w,FS)>maxW){let k=w.length;while(k>1&&font.widthOfTextAtSize(w.slice(0,k),FS)>maxW)k--;if(cur){out.push(cur);cur=""}out.push(w.slice(0,k));w=w.slice(k)}
+      const t=cur?cur+" "+w:w;
+      if(cur&&font.widthOfTextAtSize(t,FS)>maxW){out.push(cur);cur=w}else cur=t;
+    }
+    if(cur)out.push(cur);return out;
+  };
+  for(let i=0;i<pages.length;i++){
+    const p=pages[i];
+    if(opts.marks){y-=4;line("— σελίδα "+p.no+" —",8,grey);y-=2}
+    for(const para of fix(p.text).split(/\n\n+/)){
+      for(const sub of para.split("\n")){for(const l of wrap(sub))line(l,FS)}
+      y-=6;
+    }
+    if(i%15===0){onProg(i/pages.length);await tick()}
+  }
+  return new Blob([await doc.save()],{type:"application/pdf"});
+}
+const safeName=t=>(t||"Βιβλίο").replace(/[^\p{L}\p{N} ._-]/gu," ").replace(/\s+/g," ").trim().slice(0,80)||"Βιβλίο";
+let results=[];
+function saveBlob(r){
+  const url=URL.createObjectURL(r.blob);
+  const a=document.createElement("a");a.href=url;a.download=r.name;a.rel="noopener";document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+async function shareBlob(r){
+  try{const f=new File([r.blob],r.name,{type:"application/pdf"});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:r.name});return true}}catch(e){if(e&&e.name==="AbortError")return true}
+  return false;
+}
+function showRes(msg){
+  const box=$("res");box.hidden=false;box.textContent="";
+  const p=document.createElement("div");p.textContent=msg||"Το PDF είναι έτοιμο.";box.appendChild(p);
+  if(msg&&!results.length)return;
+  for(const r of results){const b=document.createElement("button");b.type="button";b.textContent="Αποθήκευση "+r.name+" ("+(r.blob.size/1048576).toFixed(1)+" MB)";b.onclick=()=>saveBlob(r);box.appendChild(b);
+    if(navigator.canShare){const sb=document.createElement("button");sb.type="button";sb.textContent="Κοινοποίηση / Αποθήκευση σε Drive";sb.style.background="none";sb.style.color="var(--good)";sb.onclick=()=>shareBlob(r);box.appendChild(sb)}}
+}
+$("finish").onclick=async()=>{
+  const btn=$("finish");const done=state.pages.map((p,i)=>({p,no:i+1})).filter(x=>x.p.st==="done"&&x.p.text.trim()).map(x=>({text:x.p.text,no:x.no}));
+  if(!done.length)return;
+  btn.disabled=true;$("res").hidden=true;results=[];
+  const title=(state.title||"").trim()||"Βιβλίο";
+  const LIMIT=350000;const parts=[];let cur=[],cw=0;
+  for(const d of done){const w=words(d.text);if(cw+w>LIMIT&&cur.length){parts.push(cur);cur=[];cw=0}cur.push(d);cw+=w}
+  if(cur.length)parts.push(cur);
+  try{
+    for(let k=0;k<parts.length;k++){
+      const label=parts.length>1?" - μέρος "+(k+1):"";
+      const blob=await buildPdf(parts[k],title+label,k===0||true,f=>{btn.textContent="Φτιάχνω PDF… "+Math.round((k+f)/parts.length*100)+"%"});
+      results.push({name:safeName(title)+label+".pdf",blob});
+    }
+    showRes(parts.length>1?"Το βιβλίο είναι μεγάλο, οπότε χωρίστηκε σε "+parts.length+" PDF για το NotebookLM.":"Το PDF είναι έτοιμο.");
+    if(results.length===1)saveBlob(results[0]);
+  }catch(e){console.error(e);showRes("Κάτι πήγε στραβά στη δημιουργία του PDF. Δοκίμασε ξανά.")}
+  btn.textContent="Τελείωσα, φτιάξε PDF";btn.disabled=false;stats();
+};
+
+/* ---------- live camera ---------- */
+let stream=null,camTimer=null,pendingRetake=null,torchOn=false;
+const ov=$("camov"),vid=$("vid");
+function camSay(t,k){const m=$("camMsg");m.textContent=t;m.className="cam-msg "+(k||"hint")}
+function camOpen(){return !ov.hidden}
+async function openCam(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$("cam").click();return}
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:4096},height:{ideal:3072}}});
+  }catch(e){console.warn(e);setNote("Δεν άνοιξε η κάμερα μέσα στην εφαρμογή. Θα ανοίξει η κάμερα του κινητού.");$("cam").click();return}
+  vid.srcObject=stream;try{await vid.play()}catch(e){}
+  ov.hidden=false;document.body.style.overflow="hidden";
+  camSay("Κράτα το κινητό πάνω από τη σελίδα και πάτα το κουμπί.","hint");$("camSub").textContent="";
+  const tr=stream.getVideoTracks()[0];let caps={};try{caps=tr.getCapabilities?tr.getCapabilities():{}}catch(e){}
+  $("camTorch").hidden=!caps.torch;torchOn=false;$("camTorch").textContent="Φακός";
+  try{if(caps.focusMode&&caps.focusMode.includes("continuous"))await tr.applyConstraints({advanced:[{focusMode:"continuous"}]})}catch(e){}
+  const c=document.createElement("canvas");c.width=64;c.height=48;const cx=c.getContext("2d",{willReadFrequently:true});
+  camTimer=setInterval(()=>{
+    if(!vid.videoWidth)return;
+    cx.drawImage(vid,0,0,64,48);const d=cx.getImageData(0,0,64,48).data;let t=0;for(let i=0;i<d.length;i+=4)t+=d[i]*.3+d[i+1]*.59+d[i+2]*.11;t/=d.length/4;
+    if(!curPage&&!queue.length&&!pendingRetake)$("camSub").textContent=t<70?"Λίγο φως. Πλησίασε σε φως ή άναψε το φακό.":t>235?"Πολύ έντονο φως ή αντανάκλαση.":"";
+  },700);
+}
+function closeCam(){
+  clearInterval(camTimer);camTimer=null;
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+  vid.srcObject=null;ov.hidden=true;document.body.style.overflow="";
+}
+$("camDone").onclick=closeCam;
+$("camTorch").onclick=async()=>{try{torchOn=!torchOn;await stream.getVideoTracks()[0].applyConstraints({advanced:[{torch:torchOn}]});$("camTorch").textContent=torchOn?"Φακός ON":"Φακός"}catch(e){torchOn=false}};
+$("camShot").onclick=()=>{
+  if(!stream||!vid.videoWidth)return;
+  const c=document.createElement("canvas");c.width=vid.videoWidth;c.height=vid.videoHeight;c.getContext("2d").drawImage(vid,0,0);
+  c.toBlob(b=>{
+    c.width=c.height=0;if(!b)return;
+    const rid=pendingRetake;pendingRetake=null;
+    enqueue([new File([b],"p"+Date.now()+".jpg",{type:"image/jpeg"})],rid);
+    camSay("Διαβάζω τη σελίδα… Μπορείς να γυρίσεις σελίδα και να τραβήξεις την επόμενη.","hint");
+  },"image/jpeg",0.92);
+  try{navigator.vibrate&&navigator.vibrate(30)}catch(e){}
+  vid.style.opacity=".4";setTimeout(()=>vid.style.opacity="",120);
+};
+/* mirror progress and verdict on top of the camera */
+function camProg(pc,rem,n,idx){
+  if(!camOpen())return;
+  $("camBarW").hidden=false;$("camBar").style.width=pc+"%";
+  camSay("Σελίδα "+idx+": διαβάζω "+pc+"% · ακόμα "+fmt(rem),"hint");
+  $("camSub").textContent=n?("Σε ουρά "+n+(n===1?" σελίδα":" σελίδες")):"";
+}
+function camVerdict(text,warn){
+  if(!camOpen())return;
+  $("camBarW").hidden=true;camSay(text,warn?"warn":"ok");$("camSub").textContent=warn?"Η επόμενη φωτογραφία θα αντικαταστήσει αυτή τη σελίδα.":"";
+  $("camKeep").hidden=!warn;
+}
+$("camKeep").onclick=()=>{pendingRetake=null;$("camKeep").hidden=true;$("camSub").textContent="";camSay("Εντάξει, κρατάω τη σελίδα όπως είναι. Πήγαινε στην επόμενη.","ok")};
+
+/* ---------- start ---------- */
+try{const bar=document.querySelector(".bar");new ResizeObserver(()=>{document.body.style.paddingBottom=(bar.offsetHeight+24)+"px"}).observe(bar)}catch(e){}
+load();
+$("title").value=state.title;$("lang").value=opts.lang;
+$("oNums").checked=opts.nums;$("oJoin").checked=opts.join;$("oDehy").checked=opts.dehy;$("oMarks").checked=opts.marks;$("oSplit").checked=opts.split;
+render();
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+setEngine("Η αναγνώριση κειμένου φορτώνει…","busy");getWorker().catch(()=>{});
+})();
+</script>
+</body>
+</html>
