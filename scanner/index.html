@@ -258,7 +258,7 @@ let state={title:"",pages:[]};
 let opts={lang:"grc+eng",nums:true,join:true,dehy:true,marks:true,split:true,engine:"gemini",model:"",lite:false,fallback:"wait",beep:true};
 let note="";
 let openId=null,showAll=false,confirmId=null,retakeId=null,saveFail=false,onlyBad=false;
-const VER="7 Δεκ 2026, ε";
+const VER="7 Δεκ 2026, στ";
 
 /* ---------- storage of text only ----------
    The book lives in IndexedDB (large quota, atomic writes). localStorage is only a fallback and the source for migration.
@@ -661,7 +661,7 @@ async function localRead(p){
 /* the last few page images stay in memory only (never on disk) so you can send one as feedback; gone when the app is closed */
 const thumbs=[];
 function keepThumb(p){if(!p.thumb)return;thumbs.push(p);while(thumbs.length>8){const o=thumbs.shift();o.thumb=null}}
-function park(p){p.thumb=null;p.st="pending";p.stage="";if(p.file)persistShot(p.id,{blob:p.file,rid:p.id})}
+function park(p){if(!p.redo)p.thumb=null;p.st="pending";p.stage="";if(p.file)persistShot(p.id,{blob:p.file,rid:p.id})}
 function retryErrors(){const f=state.pages.filter(p=>(p.st==="error"||p.st==="pending")&&p.file);if(!f.length)return;setNote("");gOff=false;resetModels();for(const p of f){p.st="queued";queue.push(p)}render();run()}
 /* ---------- progress and time estimate ---------- */
 const durs={local:[],gem:[]};let tickT=null,chars=[];
@@ -792,6 +792,8 @@ async function work(){
       if(p.st==="done"){keepThumb(p);if(state.pages.includes(p))showVerdict(p)}
     }catch(e){console.error(e);if(p.st==="busy")p.st="error"}
     finally{
+      /* a re-read that failed must not cost the text that was already there */
+      if(p.redo){if(p.st!=="done"){p.st="done";p.conf=Math.min(p.redo.conf,50);p.file=null;qdel(p.id);setNote("Η νέα προσπάθεια δεν πέτυχε. Κράτησα το προηγούμενο κείμενο της σελίδας.")}p.redo=null}
       {const k=active.indexOf(p);if(k>=0)active.splice(k,1)}curPage=active[0]||null;
       if(!queue.length&&!active.length)stopTick();
       save();try{render();if(gemOn()&&p.viaG)engState()}catch(e){console.error(e)}
@@ -868,7 +870,7 @@ function rowEl(p,i){
     ta.addEventListener("input",()=>{p.text=ta.value;if(p.st!=="done")p.st="done";save();stats()});
     const ac=document.createElement("div");ac.className="acts";
     const mk=(a,txt,cls)=>{const x=document.createElement("button");x.type="button";x.dataset.a=a;x.textContent=txt;if(cls)x.className=cls;return x};
-    ac.append(mk("copyT","Αντιγραφή κειμένου"),mk("copyP","Αντιγραφή φωτογραφίας"),mk("retake","Ξανά φωτογραφία"),mk("up","↑ Πάνω"),mk("down","↓ Κάτω"),mk("del",confirmId===p.id?"Σίγουρα;":"Διαγραφή","danger"));
+    ac.append(mk("again",p.st==="done"?"Διάβασε ξανά":"Δοκίμασε ξανά"),mk("copyT","Αντιγραφή κειμένου"),mk("copyP","Αντιγραφή φωτογραφίας"),mk("retake","Ξανά φωτογραφία"),mk("up","↑ Πάνω"),mk("down","↓ Κάτω"),mk("del",confirmId===p.id?"Σίγουρα;":"Διαγραφή","danger"));
     ed.append(ta,ac);li.appendChild(ed);
   }
   return li;
@@ -947,6 +949,7 @@ $("list").addEventListener("click",ev=>{
   const a=btn.dataset.a;
   if(a==="toggle"){openId=openId===id?null:id;confirmId=null;render()}
   else if(a==="retake"){retakeId=id;$("retake").click()}
+  else if(a==="again")rereadPage(state.pages[i]);
   else if(a==="copyT")copyText(state.pages[i],li);
   else if(a==="copyP")copyPhoto(state.pages[i]);
   else if(a==="up"&&i>0){[state.pages[i-1],state.pages[i]]=[state.pages[i],state.pages[i-1]];save();render()}
@@ -956,6 +959,18 @@ $("list").addEventListener("click",ev=>{
     else{confirmId=id;render();setTimeout(()=>{if(confirmId===id){confirmId=null;render()}},3500)}
   }
 });
+/* try this one page again, from the saved photo or from the last prepared image kept in memory */
+function rereadPage(p){
+  if(!p)return;
+  if(queue.includes(p)||active.includes(p)){setNote("Αυτή η σελίδα διαβάζεται ήδη.");return}
+  let f=p.file;
+  if(!f&&p.thumb)f=new File([p.thumb],"t"+p.id+".jpg",{type:"image/jpeg"});
+  if(!f){setNote("Η φωτογραφία αυτής της σελίδας δεν υπάρχει πια (δεν αποθηκεύεται). Πάτα «Ξανά φωτογραφία».");return}
+  if(p.st==="done")p.redo={conf:p.conf};
+  p.file=f;p.st="queued";p.pct=0;
+  gOff=false;resetModels();setNote("Δοκιμάζω ξανά αυτή τη σελίδα.");
+  queue.push(p);render();run();
+}
 async function copyText(p,li){
   const t=p.text||"";
   try{await navigator.clipboard.writeText(t);setNote("Το κείμενο της σελίδας αντιγράφηκε ("+t.length+" χαρακτήρες). Επικόλλησέ το στη συνομιλία.");return}catch(e){}
