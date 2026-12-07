@@ -166,6 +166,7 @@ body{margin:0}
       <label class="f" for="model">Μοντέλο
         <select id="model"><option value="">(αυτόματη επιλογή)</option></select>
       </label>
+      <label class="chk"><input id="oLite" type="checkbox"> Όταν τα κύρια μοντέλα φτάσουν το όριο, χρησιμοποίησε και τα ελαφρύτερα (πιο γρήγορα, λιγότερο ακριβή)</label>
       <div class="acts"><button id="keyTest" type="button">Έλεγχος κλειδιού</button><button id="keyDel" type="button">Σβήσε το κλειδί</button></div>
       <p id="keyMsg" class="note"></p>
       <p class="note">Πώς το παίρνεις: άνοιξε aistudio.google.com, συνδέσου με τον λογαριασμό Google, πάτα «Get API key» και δημιούργησε κλειδί. Δεν χρειάζεται κάρτα. Το κλειδί μένει μόνο σε αυτό το κινητό. Με το Gemini, η φωτογραφία της σελίδας στέλνεται στη Google για ανάγνωση και δεν αποθηκεύεται από την εφαρμογή. Στη δωρεάν χρήση η Google μπορεί να κρατά και να χρησιμοποιεί το περιεχόμενο για βελτίωση των υπηρεσιών της, οπότε μην στέλνεις προσωπικά έγγραφα. Αν περάσεις το ημερήσιο όριο, η εφαρμογή συνεχίζει μόνη της με την ανάγνωση στο κινητό.</p>
@@ -230,7 +231,7 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
 let uidn=Date.now();const uid=()=>"p"+(uidn++);
 
 let state={title:"",pages:[]};
-let opts={lang:"grc+eng",nums:true,join:true,dehy:true,marks:false,split:true,engine:"gemini",model:""};
+let opts={lang:"grc+eng",nums:true,join:true,dehy:true,marks:false,split:true,engine:"gemini",model:"",lite:false};
 let note="";
 let openId=null,showAll=false,confirmId=null,retakeId=null,saveFail=false;
 
@@ -445,8 +446,7 @@ let gKey=LS.get("sb-key")||"",gOff=false,lastCall=0;
 function tidy(t){return String(t||"").replace(/^```[a-z]*\n?|\n?```$/g,"").replace(/\u00b5/g,"\u03bc").replace(/\r/g,"").replace(/\n{3,}/g,"\n\n").trim()}
 const gemOn=()=>opts.engine==="gemini"&&gKey&&!gOff;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-let gate=Promise.resolve(),noThink=false;
-function slot(){const my=gate.then(()=>{const g=7000-(Date.now()-lastCall);return g>0?wait(g):0}).then(()=>{lastCall=Date.now()});gate=my.catch(()=>{});return my}
+let noThink=false;
 async function gfetch(path,init){
   const ac=new AbortController();const to=setTimeout(()=>ac.abort(),90000);
   let r;
@@ -464,24 +464,39 @@ async function gfetch(path,init){
 }
 async function listModels(){
   const j=await gfetch("models?pageSize=200");
-  const ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes("generateContent")&&/flash/i.test(m.name)&&!/lite|image|tts|live|audio|embed|thinking|exp/i.test(m.name));
+  const ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes("generateContent")&&/flash/i.test(m.name)&&!/image|tts|live|audio|embed|thinking|exp|robotics|computer/i.test(m.name));
   const ver=n=>{const m=n.match(/(\d+)(?:[.-](\d+))?/);return m?+m[1]+(+(m[2]||0))/100:0};
-  ok.sort((a,b)=>ver(b.name)-ver(a.name)||(/preview/i.test(a.name)?1:0)-(/preview/i.test(b.name)?1:0));
-  return ok.map(m=>m.name.replace(/^models\//,""));
+  const arr=ok.map(m=>{const n=m.name.replace(/^models\//,"");return {name:n,lite:/lite/i.test(n),pre:/preview/i.test(n)}});
+  arr.sort((a,b)=>(a.lite-b.lite)||ver(b.name)-ver(a.name)||(a.pre-b.pre));
+  return arr;
 }
+/* models take turns, page by page: every model has its own free quota, so the work spreads out
+   (same idea as the assignments helper: when one model hits its limit, the next one takes over) */
+let pool=null,gemConc=3,rr=0;
+const mst={};const ms=n=>mst[n]||(mst[n]={next:0,cool:0,dead:false,used:0,fails:0});
+async function getPool(){
+  if(!pool){const all=await listModels();pool={good:all.filter(m=>!m.lite).map(m=>m.name),lite:all.filter(m=>m.lite).map(m=>m.name)};gemConc=Math.max(2,Math.min(6,2*Math.min(3,pool.good.length||1)))}
+  return pool;
+}
+function resetModels(){pool=null;for(const k in mst)delete mst[k]}
+const teamOf=P=>opts.model?[opts.model]:P.good.slice(0,3);
 async function fillModels(){
-  const names=await listModels();const sel=$("model");sel.textContent="";
-  const a=document.createElement("option");a.value="";a.textContent="(αυτόματη επιλογή: "+(names[0]||"τίποτα")+")";sel.appendChild(a);
-  for(const n of names){const o=document.createElement("option");o.value=n;o.textContent=n;sel.appendChild(o)}
-  sel.value=names.includes(opts.model)?opts.model:"";
-  return names;
+  const P=await getPool();const sel=$("model");sel.textContent="";
+  const a=document.createElement("option");a.value="";a.textContent="(αυτόματα: εναλλάσσω "+teamOf(P).length+" μοντέλα)";sel.appendChild(a);
+  for(const n of [...P.good,...P.lite]){const o=document.createElement("option");o.value=n;o.textContent=n;sel.appendChild(o)}
+  sel.value=[...P.good,...P.lite].includes(opts.model)?opts.model:"";
+  return P;
 }
-let modelList=null,modelIdx=0;
-async function pickModel(){
-  if(opts.model)return opts.model;
-  if(!modelList){modelList=await listModels();modelIdx=0}
-  if(!modelList.length)throw {code:"http",msg:"δεν βρέθηκε μοντέλο"};
-  return modelList[Math.min(modelIdx,modelList.length-1)];
+async function takeModel(){
+  const P=await getPool();const base=teamOf(P);const lite=(!opts.model&&opts.lite)?P.lite.slice(0,2):[];
+  const now=Date.now();
+  for(const tier of [base,lite]){
+    const ok=tier.filter(n=>!ms(n).dead&&ms(n).cool<=now);
+    if(ok.length){ok.sort((a,b)=>ms(a).next-ms(b).next);return ok[0]}
+  }
+  const live=[...base,...lite].filter(n=>!ms(n).dead);
+  if(!live.length)throw {code:"daily",msg:"όλα τα μοντέλα τελείωσαν για σήμερα"};
+  return {wait:Math.max(500,Math.min(...live.map(n=>ms(n).cool))-now)};
 }
 async function geminiRead(p){
   const cv=await prep(p.file,true);p.q=cv.q;
@@ -493,24 +508,36 @@ async function geminiRead(p){
   if(!blob)throw {code:"http"};
   const b64=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(String(f.result).split(",")[1]);f.onerror=no;f.readAsDataURL(blob)});
   p.stage="wait";
-  let model=await pickModel();
-  for(let tr=0;;tr++){
-    await slot();/* stay under about 8 pages a minute, even with several pages at once */
+  let lastErr=null;
+  for(let tr=0;tr<10;tr++){
+    let model=await takeModel();
+    for(let w=0;typeof model==="object"&&w<6;w++){p.stage="wait";await wait(Math.min(model.wait+200,60000));model=await takeModel()}
+    if(typeof model==="object")throw lastErr||{code:"rate",msg:"όλα τα μοντέλα είναι απασχολημένα"};
+    const st=ms(model);
+    /* each model keeps its own pace of about 8 pages a minute */
+    const t=Math.max(Date.now(),st.next);st.next=t+7000;
+    if(t>Date.now())await wait(t-Date.now());
+    p.stage="wait";
     try{
       const j=await gfetch("models/"+model+":generateContent",{method:"POST",headers:{"content-type":"application/json"},
         body:JSON.stringify({contents:[{role:"user",parts:[{text:PROMPT},{inline_data:{mime_type:"image/jpeg",data:b64}}]}],generationConfig:noThink?{temperature:0}:{temperature:0,thinkingConfig:{thinkingBudget:0}}})});
       const c=j.candidates&&j.candidates[0];
-      const t=c&&c.content&&c.content.parts?c.content.parts.map(x=>x.text||"").join(""):"";
-      if(!t.trim()){if(j.promptFeedback&&j.promptFeedback.blockReason)throw {code:"blocked"};return ""}
-      return t;
+      const txt=c&&c.content&&c.content.parts?c.content.parts.map(x=>x.text||"").join(""):"";
+      if(!txt.trim()){if(j.promptFeedback&&j.promptFeedback.blockReason)throw {code:"blocked"};return ""}
+      st.used++;p.model=model;
+      return txt;
     }catch(e){
+      lastErr=e;
       if(e&&e.status===400&&!noThink&&/think/i.test(e.msg||"")){noThink=true;continue}
-      if(e&&e.code==="rate"&&tr<2){p.stage="wait";await wait(25000);continue}
-      if(e&&(e.status===500||e.status===503||e.code==="net")&&tr<2){p.stage="wait";await wait(8000);continue}
-      if(e&&e.code==="http"&&(e.status===404||e.status===400)&&!opts.model&&modelList&&modelIdx<Math.min(3,modelList.length-1)){modelIdx++;model=await pickModel();continue}
+      if(e&&e.code==="key")throw e;
+      if(e&&e.code==="daily"){st.dead=true;continue}
+      if(e&&e.code==="rate"){st.cool=Date.now()+30000;continue}
+      if(e&&(e.status===500||e.status===503||e.code==="net")){st.cool=Date.now()+8000;if(++st.fails>4)st.dead=true;continue}
+      if(e&&e.code==="http"&&(e.status===404||e.status===400)){st.dead=true;continue}
       throw e;
     }
   }
+  throw lastErr||{code:"http",msg:"άγνωστο σφάλμα"};
 }
 async function localRead(p){
   const w=await getWorker();
@@ -654,7 +681,7 @@ async function work(){
 }
 async function run(){
   if(!running){running=true;try{lockObj=await navigator.wakeLock?.request("screen")}catch(e){}}
-  const N=gemOn()?3:1;/* several pages at once while Gemini works, about 8 a minute in total */
+  const N=gemOn()?gemConc:1;/* several pages at once, spread over the models that take turns */
   while(loops<N&&queue.length){
     loops++;
     work().catch(e=>console.error(e)).finally(()=>{loops--;if(loops===0){running=false;stopTick();try{lockObj&&lockObj.release()}catch(e){}lockObj=null;render()}});
@@ -741,7 +768,7 @@ $("list").addEventListener("click",ev=>{
 $("title").addEventListener("input",e=>{state.title=e.target.value;save()});
 $("retry").onclick=retryErrors;
 $("lang").onchange=e=>{opts.lang=e.target.value;save();getWorker().catch(()=>{})};
-for(const [id,k] of [["oNums","nums"],["oJoin","join"],["oDehy","dehy"],["oMarks","marks"],["oSplit","split"]])$(id).onchange=e=>{opts[k]=e.target.checked;save()};
+for(const [id,k] of [["oNums","nums"],["oJoin","join"],["oDehy","dehy"],["oMarks","marks"],["oSplit","split"],["oLite","lite"]])$(id).onchange=e=>{opts[k]=e.target.checked;save()};
 let resetArm=false;
 $("reset").onclick=()=>{
   if(!resetArm){resetArm=true;$("reset").textContent="Πάτα ξανά για να σβηστούν όλες οι σελίδες";setTimeout(()=>{resetArm=false;$("reset").textContent="Νέο βιβλίο (σβήνει τα τωρινά κείμενα)"},4000);return}
@@ -910,37 +937,40 @@ $("camKeep").onclick=()=>{$("camKeep").hidden=true;$("camSub").textContent="";if
 try{const bar=document.querySelector(".bar");new ResizeObserver(()=>{document.body.style.paddingBottom=(bar.offsetHeight+24)+"px"}).observe(bar)}catch(e){}
 load();
 $("title").value=state.title;$("lang").value=opts.lang;
-$("oNums").checked=opts.nums;$("oJoin").checked=opts.join;$("oDehy").checked=opts.dehy;$("oMarks").checked=opts.marks;$("oSplit").checked=opts.split;
+$("oNums").checked=opts.nums;$("oJoin").checked=opts.join;$("oDehy").checked=opts.dehy;$("oMarks").checked=opts.marks;$("oSplit").checked=opts.split;$("oLite").checked=!!opts.lite;
 render();
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 $("eng").value=opts.engine;$("key").value=gKey;
 function engState(){
   $("openKey").hidden=!!gKey;
-  if(gemOn())setEngine("Έτοιμο. Ανάγνωση με Gemini (δωρεάν)","ok");
+  if(gemOn())setEngine("Έτοιμο. Ανάγνωση με Gemini (δωρεάν)"+(pool&&teamOf(pool).length>1?", "+teamOf(pool).length+" μοντέλα εναλλάξ":""),"ok");
   else if(opts.engine==="gemini"&&!gKey)setEngine("Χωρίς κλειδί Google: ανάγνωση στο κινητό. Πρόσθεσε κλειδί στις Ρυθμίσεις για πολύ καλύτερη ακρίβεια.","busy");
   else if(workerOkNow())setEngine("Έτοιμο. Ανάγνωση στο κινητό","ok");
 }
 const workerOkNow=()=>!!worker;
 $("eng").onchange=e=>{opts.engine=e.target.value;gOff=false;save();setNote("");if(gemOn())engState();else getWorker().then(engState).catch(()=>{})};
-$("key").onchange=async e=>{gKey=e.target.value.trim();LS.set("sb-key",gKey);gOff=false;modelList=null;$("keyMsg").textContent="";if(gKey){opts.engine="gemini";$("eng").value="gemini";save();await testKey()}else engState()};
+$("key").onchange=async e=>{gKey=e.target.value.trim();LS.set("sb-key",gKey);gOff=false;resetModels();$("keyMsg").textContent="";if(gKey){opts.engine="gemini";$("eng").value="gemini";save();await testKey()}else engState()};
 async function testKey(){
   const m=$("keyMsg");if(!gKey){m.textContent="Δεν υπάρχει κλειδί.";return}
   m.textContent="Έλεγχος…";
   try{
-    const n=await fillModels();modelList=n;modelIdx=0;
-    if(!n.length){m.textContent="Το κλειδί δουλεύει, αλλά δεν βρέθηκε κατάλληλο μοντέλο.";return}
-    let mod=opts.model||n[modelIdx]||n[0];const t0=Date.now();
-    m.textContent="Το κλειδί δουλεύει. Δοκιμάζω ανάγνωση με το "+mod+"…";
-    /* real test: a tiny picture with text, exactly like a page */
+    resetModels();const P=await fillModels();const team=teamOf(P);
+    if(!team.length){m.textContent="Το κλειδί δουλεύει, αλλά δεν βρέθηκε κατάλληλο μοντέλο.";return}
+    m.textContent="Το κλειδί δουλεύει. Δοκιμάζω ανάγνωση με "+team.length+" μοντέλα…";
+    /* real test for every model of the team: a tiny picture with text, like a page */
     const c=document.createElement("canvas");c.width=300;c.height=90;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,300,90);x.fillStyle="#000";x.font="40px serif";x.fillText("Ἡ μάχη 1944",12,58);
     const b64=c.toDataURL("image/jpeg",0.9).split(",")[1];
-    let j;
-    for(;;){
-      try{j=await gfetch("models/"+mod+":generateContent",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({contents:[{role:"user",parts:[{text:"Transcribe the text in the image. Output only the text."},{inline_data:{mime_type:"image/jpeg",data:b64}}]}],generationConfig:{temperature:0}})});break}
-      catch(er){if(!opts.model&&er&&(er.status===404||er.status===400)&&modelIdx<Math.min(3,n.length-1)){modelIdx++;mod=n[modelIdx];m.textContent="Δοκιμάζω το "+mod+"…";continue}throw er}
-    }
-    const t=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts||[]).map(z=>z.text||"").join("").trim();
-    m.textContent="Όλα δουλεύουν. Το "+mod+" απάντησε σε "+((Date.now()-t0)/1000).toFixed(1)+" δευτ. και διάβασε: «"+t+"»";
+    const res=await Promise.all(team.map(async mod=>{
+      const t0=Date.now();
+      try{
+        const j=await gfetch("models/"+mod+":generateContent",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({contents:[{role:"user",parts:[{text:"Transcribe the text in the image. Output only the text."},{inline_data:{mime_type:"image/jpeg",data:b64}}]}],generationConfig:{temperature:0}})});
+        const t=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts||[]).map(z=>z.text||"").join("").trim();
+        return {mod,ok:true,sec:(Date.now()-t0)/1000,t};
+      }catch(er){if(er&&(er.status===404||er.status===400))ms(mod).dead=true;if(er&&er.code==="rate")ms(mod).cool=Date.now()+30000;return {mod,ok:false,er}}
+    }));
+    const good=res.filter(r=>r.ok);
+    if(!good.length)throw res[0].er;
+    m.textContent="Δουλεύουν "+good.length+" από "+res.length+" μοντέλα: "+good.map(r=>r.mod+" ("+r.sec.toFixed(1)+" δευτ., διάβασε «"+r.t+"»)").join(" · ")+(good.length<res.length?". Δεν δούλεψαν: "+res.filter(r=>!r.ok).map(r=>r.mod+" ("+((r.er&&r.er.status)||"δίκτυο")+")").join(", ")+".":".");
     engState();
   }catch(e){
     m.textContent=e&&e.code==="key"?"Το κλειδί δεν έγινε δεκτό. Έλεγξε ότι το αντέγραψες ολόκληρο.":"Πρόβλημα με τη Google ("+((e&&e.status)||"δίκτυο")+": "+String((e&&e.msg)||e&&e.message||e).slice(0,200)+").";
@@ -949,7 +979,7 @@ async function testKey(){
 $("keyTest").onclick=testKey;
 $("openKey").onclick=()=>{$("setd").open=true;$("setd").scrollIntoView({behavior:"smooth"});$("key").focus()};
 $("keyDel").onclick=()=>{gKey="";LS.set("sb-key","");$("key").value="";$("keyMsg").textContent="Το κλειδί σβήστηκε από το κινητό.";opts.engine="local";$("eng").value="local";save();getWorker().then(engState).catch(()=>{})};
-$("model").onchange=e=>{opts.model=e.target.value;modelList=null;save()};
+$("model").onchange=e=>{opts.model=e.target.value;resetModels();save()};
 (async()=>{
   const left=await qall();if(!left.length)return;
   left.sort((a,b)=>String(a.id).localeCompare(String(b.id),undefined,{numeric:true}));
