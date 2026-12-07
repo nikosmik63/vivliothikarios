@@ -108,9 +108,10 @@ body{margin:0}
 </head>
 <body>
 <main>
+  <button id="upd" type="button" hidden style="background:var(--warn);color:#fff;border-color:var(--warn);font-weight:700">Υπάρχει νεότερη έκδοση της εφαρμογής. Πάτα εδώ για ανανέωση.</button>
   <header>
     <h1>Σαρωτής Βιβλίου</h1>
-    <p class="sub">Τράβηξε σελίδες, κράτα μόνο το κείμενο, βγάλε PDF για το NotebookLM.</p>
+    <p class="sub">Τράβηξε σελίδες, κράτα μόνο το κείμενο, βγάλε PDF για το NotebookLM. <span id="verTop"></span></p>
   </header>
 
   <label class="f" for="title">Τίτλος βιβλίου
@@ -257,7 +258,7 @@ let state={title:"",pages:[]};
 let opts={lang:"grc+eng",nums:true,join:true,dehy:true,marks:true,split:true,engine:"gemini",model:"",lite:false,fallback:"wait",beep:true};
 let note="";
 let openId=null,showAll=false,confirmId=null,retakeId=null,saveFail=false,onlyBad=false;
-const VER="7 Δεκ 2026, γ";
+const VER="7 Δεκ 2026, δ";
 
 /* ---------- storage of text only ----------
    The book lives in IndexedDB (large quota, atomic writes). localStorage is only a fallback and the source for migration.
@@ -1194,7 +1195,10 @@ $("camKeep").onclick=()=>{$("camKeep").hidden=true;$("camSub").textContent="";if
 /* ---------- start ---------- */
 try{const bar=document.querySelector(".bar");new ResizeObserver(()=>{document.body.style.paddingBottom=(bar.offsetHeight+24)+"px"}).observe(bar)}catch(e){}
 $("fb").onchange=e=>{opts.fallback=e.target.value;save()};
-$("ver").textContent="Έκδοση: "+VER;
+$("ver").textContent="Έκδοση: "+VER;$("verTop").textContent="(έκδ. "+VER+")";
+/* iPhone keeps old copies of a page: ask the server what the newest version is and offer a refresh */
+try{fetch("index.html?c="+Date.now(),{cache:"no-store"}).then(r=>r.ok?r.text():"").then(t=>{const m=t.match(/const VER="([^"]*)"/);if(m&&m[1]!==VER)$("upd").hidden=false}).catch(()=>{})}catch(e){}
+$("upd").onclick=()=>{location.href=location.pathname+"?v="+Date.now()};
 /* nothing is saved until the stored book has been read back, so an empty screen can never overwrite it */
 const booted=load().then(()=>{
   ready=true;
@@ -1224,12 +1228,23 @@ function engState(){
 }
 const workerOkNow=()=>!!worker;
 $("eng").onchange=e=>{opts.engine=e.target.value;gOff=false;save();setNote("");if(gemOn())engState();else getWorker().then(engState).catch(()=>{})};
-$("key").onchange=async e=>{
-  const k=e.target.value.trim().replace(/^["'“”]+|["'“”]+$/g,"").replace(/\s+/g,"");
-  if(k&&!/^AIza[0-9A-Za-z_-]{25,}$/.test(k)){$("keyMsg").textContent="Αυτό δεν μοιάζει με κλειδί της Google (ξεκινά με AIza και έχει περίπου 39 χαρακτήρες). Αντίγραψέ το ξανά ολόκληρο από το AI Studio.";return}
-  gKey=k;e.target.value=k;LS.set("sb-key",gKey);gOff=false;resetModels();$("keyMsg").textContent="";if(gKey){opts.engine="gemini";$("eng").value="gemini";save();await testKey()}else engState()};
+/* the key is taken from the field whenever it changes, is pasted, loses focus, or is tested: iPhone does not always fire "change" after a paste */
+async function applyKey(noTest){
+  const el=$("key");const k=el.value.trim().replace(/^["'“”]+|["'“”]+$/g,"").replace(/\s+/g,"");
+  const say=t=>{$("keyMsg").textContent=t;$("keyMsg2").textContent=t};
+  if(k&&k===gKey)return true;
+  if(k&&!/^AIza[0-9A-Za-z_-]{25,}$/.test(k)){say("Αυτό δεν μοιάζει με κλειδί της Google (ξεκινά με AIza και έχει περίπου 39 χαρακτήρες). Αντίγραψέ το ξανά ολόκληρο από το AI Studio.");return false}
+  gKey=k;el.value=k;LS.set("sb-key",gKey);gOff=false;resetModels();say("");
+  if(gKey){opts.engine="gemini";$("eng").value="gemini";save();if(!noTest)await testKey()}else engState();
+  return !!gKey;
+}
+$("key").onchange=()=>applyKey();
+$("key").addEventListener("paste",()=>setTimeout(()=>applyKey(),80));
+$("key").addEventListener("blur",()=>applyKey());
 async function testKey(){
-  const m={set textContent(t){$("keyMsg").textContent=t;$("keyMsg2").textContent=t}};if(!gKey){m.textContent="Δεν υπάρχει κλειδί. Πρόσθεσέ το στις Ρυθμίσεις.";return}
+  const m={set textContent(t){$("keyMsg").textContent=t;$("keyMsg2").textContent=t}};
+  {const okk=await applyKey(true);if(!okk&&$("key").value.trim())return}
+  if(!gKey){m.textContent="Δεν υπάρχει κλειδί. Πρόσθεσέ το στις Ρυθμίσεις.";return}
   m.textContent="Έλεγχος…";
   try{
     resetModels();const P=await fillModels();const team=teamOf(P);
