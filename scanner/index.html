@@ -258,7 +258,7 @@ let state={title:"",pages:[]};
 let opts={lang:"grc+eng",nums:true,join:true,dehy:true,marks:true,split:true,engine:"gemini",model:"",lite:false,fallback:"wait",beep:true};
 let note="";
 let openId=null,showAll=false,confirmId=null,retakeId=null,saveFail=false,onlyBad=false;
-const VER="7 Δεκ 2026, δ";
+const VER="7 Δεκ 2026, ε";
 
 /* ---------- storage of text only ----------
    The book lives in IndexedDB (large quota, atomic writes). localStorage is only a fallback and the source for migration.
@@ -521,8 +521,15 @@ async function gfetch(path,init){
   const msg=(j&&j.error&&j.error.message)||"";
   const e={status:r.status,msg};
   try{for(const d of (j&&j.error&&j.error.details)||[]){const m=String(d&&d.retryDelay||"").match(/^([\d.]+)s$/);if(m)e.retry=Math.round(+m[1]*1000)}}catch(x){}
-  if(r.status===429)e.code=/per ?day|daily/i.test(msg)?"daily":"rate";
-  else if(r.status===400&&/api key/i.test(msg)||r.status===401||r.status===403)e.code="key";
+  const reasons=[];try{for(const d of (j&&j.error&&j.error.details)||[])if(d&&d.reason)reasons.push(String(d.reason))}catch(x){}
+  e.gstatus=(j&&j.error&&j.error.status)||"";e.reason=reasons.join(",");
+  const blob=msg+" "+e.reason+" "+e.gstatus;
+  if(/REFERRER|referer|referrer/i.test(blob)&&r.status===403)e.code="referrer";
+  else if(/SERVICE_DISABLED|has not been used|is disabled/i.test(blob))e.code="service";
+  else if(/location is not supported|not available in your (country|region)/i.test(blob))e.code="region";
+  else if(r.status===429&&/limit: ?0\b/i.test(msg))e.code="nofree";
+  else if(r.status===429)e.code=/per ?day|daily/i.test(blob)?"daily":"rate";
+  else if(r.status===400&&/api key|API_KEY/i.test(blob)||r.status===401||r.status===403)e.code="key";
   else e.code="http";
   throw e;
 }
@@ -611,8 +618,8 @@ async function geminiRead(p){
     }catch(e){
       lastErr=e;
       if(e&&e.status===400&&!noThink&&/think/i.test(e.msg||"")){noThink=true;continue}
-      if(e&&e.code==="key")throw e;
-      if(e&&e.code==="daily"){st.dead=true;continue}
+      if(e&&(e.code==="key"||e.code==="referrer"||e.code==="service"||e.code==="region"))throw e;
+      if(e&&(e.code==="daily"||e.code==="nofree")){st.dead=true;continue}
       if(e&&e.code==="rate"){st.cool=Date.now()+Math.min(120000,Math.max(5000,e.retry||30000));st.gap=Math.min(30000,st.gap*1.5);continue}
       if(e&&e.code==="blocked"){if(++blockedN>=3)throw e;continue}
       if(e&&e.code==="loop"){if(++loopN>=2){p.trunc=true;return collapseLoop(partial)}continue}
@@ -771,12 +778,10 @@ async function work(){
           try{const r=splitNum(await geminiRead(p));p.text=tidy(r.text);p.num=r.num;p.num2=r.num2;p.conf=(/\[ανάγνωση;\]/.test(p.text)||p.trunc)?50:95;p.st="done";p.viaG=true}
           catch(e){
             console.error(e);const c=e&&e.code;let local=opts.fallback==="local";
-            if(c==="key"){gOff=true;setEngine("Το κλειδί Google δεν έγινε δεκτό.","err");setNote("Το κλειδί Google δεν έγινε δεκτό. Έλεγξέ το στις Ρυθμίσεις."+(local?" Στο μεταξύ η ανάγνωση γίνεται στο κινητό.":" Οι σελίδες περιμένουν."))}
-            else if(c==="daily"){gOff=true;setEngine("Τέλος το ημερήσιο δωρεάν όριο της Google.","err");setNote("Τελείωσε το ημερήσιο δωρεάν όριο της Google. "+(local?"Συνεχίζω στο κινητό, με χαμηλότερη ακρίβεια.":"Οι σελίδες που έμειναν κρατούνται στο κινητό και θα διαβαστούν με το Gemini όταν ανανεωθεί το όριο (συνήθως την επόμενη μέρα). Ανοίγεις ξανά την εφαρμογή και συνεχίζει μόνη της."))}
-            else if(c==="blocked"){local=true;setNote(blockedNote(e))}
-            else if(c==="offline"||!navigator.onLine){setNote("Δεν υπάρχει ίντερνετ. "+(local?"Αυτή η σελίδα διαβάστηκε στο κινητό.":"Η σελίδα περιμένει και θα διαβαστεί μόλις επανέλθει."))}
-            else if(c==="rate"){setNote("Η Google καθυστερεί. "+(local?"Αυτή η σελίδα διαβάστηκε στο κινητό.":"Η σελίδα περιμένει."))}
-            else setNote("Το Gemini δεν απάντησε ("+((e&&e.status)||"δίκτυο")+": "+String((e&&e.msg)||e&&e.message||e).slice(0,160)+"). "+(local?"Αυτή η σελίδα διαβάστηκε στο κινητό.":"Η σελίδα περιμένει."));
+            if(c==="key"||c==="referrer"||c==="service"||c==="region"){gOff=true;setEngine("Το κλειδί Google δεν έγινε δεκτό.","err");setNote(diagnose(e)+(local?" Στο μεταξύ η ανάγνωση γίνεται στο κινητό.":" Οι σελίδες περιμένουν."))}
+            else if(c==="daily"||c==="nofree"){gOff=true;setEngine("Τέλος το ημερήσιο δωρεάν όριο της Google.","err");setNote(diagnose(e)+" "+(local?"Συνεχίζω στο κινητό, με χαμηλότερη ακρίβεια.":"Οι σελίδες που έμειναν κρατούνται στο κινητό και θα διαβαστούν με το Gemini όταν ανανεωθεί το όριο. Ανοίγεις ξανά την εφαρμογή και συνεχίζει μόνη της."))}
+            else if(c==="blocked"){local=true;setNote(diagnose(e))}
+            else setNote(diagnose(e)+" "+(local?"Αυτή η σελίδα διαβάστηκε στο κινητό.":"Η σελίδα περιμένει."));
             if(local){await localRead(p);p.viaG=false;if(c==="blocked")p.conf=Math.min(p.conf,40)}else park(p);
           }
         }else if(opts.engine==="gemini"&&gKey&&opts.fallback!=="local"){park(p)}
@@ -1228,13 +1233,46 @@ function engState(){
 }
 const workerOkNow=()=>!!worker;
 $("eng").onchange=e=>{opts.engine=e.target.value;gOff=false;save();setNote("");if(gemOn())engState();else getWorker().then(engState).catch(()=>{})};
+/* every kind of failure gets its own plain explanation and the thing to do about it */
+function diagnose(e){
+  const msg=String((e&&e.msg)||(e&&e.message)||"").slice(0,140),st=e&&e.status,c=e&&e.code;
+  const tech=" (τεχνικά: "+(st||"δίκτυο")+(e&&e.reason?", "+e.reason:"")+(msg?", "+msg:"")+")";
+  if(c==="referrer")return "Το κλειδί έχει περιορισμό «ιστοσελίδες» και η Google το μπλοκάρει από αυτή τη σελίδα. Στο aistudio.google.com/apikey δημιούργησε νέο κλειδί χωρίς περιορισμούς."+tech;
+  if(c==="service")return "Το Gemini API δεν είναι ενεργό για το έργο αυτού του κλειδιού. Δημιούργησε νέο κλειδί από το aistudio.google.com/apikey (φτιάχνει μόνο του έργο με ενεργό το API)."+tech;
+  if(c==="region")return "Η Google δεν δίνει το Gemini API από την τοποθεσία ή το δίκτυο που χρησιμοποιείς. Κλείσε VPN ή iCloud Private Relay και δοκίμασε ξανά με 5G ή άλλο Wi-Fi. Αν συνεχίζει, η δωρεάν χρήση δεν επιτρέπεται στη χώρα του λογαριασμού."+tech;
+  if(c==="key")return "Η Google δεν δέχεται αυτό το κλειδί. Έλεγξε ότι το αντέγραψες ολόκληρο, χωρίς κενά, από το aistudio.google.com/apikey. Αν το έσβησες εκεί, δημιούργησε καινούργιο."+tech;
+  if(c==="nofree")return "Για αυτό το μοντέλο ο λογαριασμός σου δεν έχει δωρεάν όριο. Διάλεξε άλλο μοντέλο στις Ρυθμίσεις ή άφησε την αυτόματη επιλογή."+tech;
+  if(c==="daily")return "Τελείωσε το ημερήσιο δωρεάν όριο της Google για αυτό το μοντέλο. Ανανεώνεται συνήθως μετά τα μεσάνυχτα της Καλιφόρνιας (γύρω στις 10 το πρωί ώρα Ελλάδας)."+tech;
+  if(c==="rate")return "Η Google ζητά να πηγαίνουμε πιο αργά αυτή τη στιγμή. Η εφαρμογή περιμένει μόνη της και ξαναδοκιμάζει."+tech;
+  if(c==="blocked")return "Η Google δεν δέχτηκε τη σελίδα (πνευματικά δικαιώματα ή φίλτρο ασφαλείας). Θα τη διαβάσω στο κινητό και θα θέλει έλεγχο."+tech;
+  if(c==="offline"||navigator.onLine===false)return "Δεν υπάρχει ίντερνετ. Οι σελίδες περιμένουν και συνεχίζουν μόλις επανέλθει.";
+  if(st===413||/too large|payload|request size/i.test(msg))return "Η φωτογραφία είναι πολύ μεγάλη για τη Google. Τράβηξέ τη ξανά πιο κοντά, σε μία σελίδα."+tech;
+  if(st===404)return "Το μοντέλο δεν υπάρχει πια στη Google. Άφησε την αυτόματη επιλογή στις Ρυθμίσεις."+tech;
+  if(st===400)return "Η Google απέρριψε το αίτημα. Αν συμβαίνει σε όλες τις σελίδες, στείλε μου την αναφορά από τις Ρυθμίσεις."+tech;
+  if(st>=500)return "Η Google έχει πρόβλημα ή είναι υπερφορτωμένη αυτή τη στιγμή. Δεν φταίει το κλειδί σου. Η εφαρμογή ξαναδοκιμάζει."+tech;
+  if(c==="net"||!st){
+    if(/90 δευτ|καμία απάντηση|πάνω από 6/i.test(msg))return "Η Google δεν απάντησε εγκαίρως (αργό δίκτυο). Η εφαρμογή ξαναδοκιμάζει."+tech;
+    return "Το αίτημα δεν έφτασε στη Google. Πιθανές αιτίες: κακό σήμα, VPN, iCloud Private Relay ή εφαρμογή αποκλεισμού περιεχομένου στο Safari. Δοκίμασε με 5G αντί για Wi-Fi (ή το αντίστροφο) και κλείσε VPN ή Private Relay."+tech;
+  }
+  return "Άγνωστο σφάλμα."+tech;
+}
+/* what is wrong with the text that was pasted as a key, without showing it */
+function keyShape(k){
+  const info=" (έχει "+k.length+" χαρακτήρες και ξεκινά με «"+k.slice(0,4)+"»)";
+  if(/^https?:|\.com|\//i.test(k))return {bad:"Αυτό είναι σύνδεσμος ή διεύθυνση, όχι κλειδί. Στο aistudio.google.com/apikey πάτα το εικονίδιο αντιγραφής δίπλα στο κλειδί."+info};
+  if(k.length<20)return {bad:"Είναι πολύ μικρό για κλειδί"+info+". Τα κλειδιά Google έχουν περίπου 39 χαρακτήρες. Μάλλον είναι κωδικός που συμπλήρωσε αυτόματα το κινητό ή κλειδί που αντιγράφηκε μισό. Σβήσε το πεδίο και επικόλλησε ξανά."};
+  if(/[^\x21-\x7E]/.test(k))return {bad:"Περιέχει χαρακτήρες που δεν υπάρχουν σε κλειδί, όπως ελληνικά ή ειδικά σύμβολα"+info+". Αντίγραψε ξανά μόνο το κλειδί."};
+  if(!/^AIza/.test(k))return {warn:"Δεν ξεκινά με «AIza»"+info+". Θα το δοκιμάσω ούτως ή άλλως, και η Google θα πει αν είναι σωστό."};
+  return {};
+}
 /* the key is taken from the field whenever it changes, is pasted, loses focus, or is tested: iPhone does not always fire "change" after a paste */
 async function applyKey(noTest){
   const el=$("key");const k=el.value.trim().replace(/^["'“”]+|["'“”]+$/g,"").replace(/\s+/g,"");
   const say=t=>{$("keyMsg").textContent=t;$("keyMsg2").textContent=t};
   if(k&&k===gKey)return true;
-  if(k&&!/^AIza[0-9A-Za-z_-]{25,}$/.test(k)){say("Αυτό δεν μοιάζει με κλειδί της Google (ξεκινά με AIza και έχει περίπου 39 χαρακτήρες). Αντίγραψέ το ξανά ολόκληρο από το AI Studio.");return false}
-  gKey=k;el.value=k;LS.set("sb-key",gKey);gOff=false;resetModels();say("");
+  const sh=k?keyShape(k):{};
+  if(sh.bad){say(sh.bad);return false}
+  gKey=k;el.value=k;LS.set("sb-key",gKey);gOff=false;resetModels();say(sh.warn||"");
   if(gKey){opts.engine="gemini";$("eng").value="gemini";save();if(!noTest)await testKey()}else engState();
   return !!gKey;
 }
@@ -1266,7 +1304,7 @@ async function testKey(){
     m.textContent="Δουλεύουν "+good.length+" από "+res.length+" μοντέλα: "+good.map(r=>r.mod+" ("+r.sec.toFixed(1)+" δευτ., διάβασε «"+r.t+"»)").join(" · ")+(good.length<res.length?". Δεν δούλεψαν: "+res.filter(r=>!r.ok).map(r=>r.mod+" ("+((r.er&&r.er.status)||"δίκτυο")+")").join(", ")+".":".");
     engState();
   }catch(e){
-    m.textContent=e&&e.code==="key"?"Το κλειδί δεν έγινε δεκτό. Έλεγξε ότι το αντέγραψες ολόκληρο.":"Πρόβλημα με τη Google ("+((e&&e.status)||"δίκτυο")+": "+String((e&&e.msg)||e&&e.message||e).slice(0,200)+").";
+    m.textContent=diagnose(e);
   }
 }
 $("keyTest").onclick=testKey;$("keyTest2").onclick=testKey;
