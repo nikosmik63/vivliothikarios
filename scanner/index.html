@@ -131,6 +131,8 @@ body{margin:0}
   <p class="note">Οι φωτογραφίες δεν αποθηκεύονται και δεν φεύγουν από το κινητό σου. Μένει μόνο το κείμενο, στο κινητό.</p>
   <div class="engine"><span id="dot" class="dot"></span><span id="engine">Η αναγνώριση κειμένου φορτώνει…</span></div>
   <button id="openKey" type="button" hidden>Πρόσθεσε δωρεάν κλειδί Google για πολύ καλύτερη ακρίβεια</button>
+  <div class="acts"><button id="keyTest2" type="button">Έλεγχος κλειδιού</button></div>
+  <p id="keyMsg2" class="note"></p>
 
   <section id="prog" class="prog" aria-live="polite" hidden>
     <p id="progMain"></p>
@@ -198,6 +200,8 @@ body{margin:0}
       <label class="chk"><input id="oSplit" type="checkbox" checked> Αν η φωτογραφία έχει δύο σελίδες, χώρισέ τες</label>
       <label class="chk"><input id="oMarks" type="checkbox"> Σήμανση «Σελ. Ν» στην αρχή κάθε σελίδας (για παραπομπές στο NotebookLM)</label>
       <label class="chk"><input id="oBeep" type="checkbox" checked> Ήχος στην κάμερα: ένα σύντομο «μπιπ» όταν η σελίδα είναι εντάξει και δύο χαμηλά όταν χρειάζεται επανάληψη (το iPhone δεν δονείται, και δεν ακούγεται αν είναι σε σίγαση)</label>
+      <div class="acts"><button id="report" type="button">Αντιγραφή αναφοράς για τον Claude</button></div>
+      <p class="note">Η αναφορά περιέχει την έκδοση, την κατάσταση των μοντέλων, τα τελευταία σφάλματα και πόσες σελίδες υπάρχουν. Δεν περιέχει το κλειδί ούτε κείμενο βιβλίου. Μετά την επικολλάς στη συνομιλία. Για μια σελίδα συγκεκριμένα: άνοιξέ την στη λίστα και πάτα «Αντιγραφή κειμένου» ή «Αντιγραφή φωτογραφίας».</p>
       <p id="ver" class="note"></p>
     </div>
   </details>
@@ -212,6 +216,7 @@ body{margin:0}
   </details>
   <button id="reset" class="new" type="button">Νέο βιβλίο (σβήνει τα τωρινά κείμενα)</button>
   <button id="restore" class="new" type="button" hidden>Επαναφορά του βιβλίου που σβήστηκε τελευταίο</button>
+  <button id="wipe" class="new" type="button" style="color:var(--bad)">Σβήσιμο εξολοκλήρου όλων των βιβλίων από τη μνήμη (χωρίς επαναφορά)</button>
 </main>
 
 <div class="bar"><div class="bar-in">
@@ -243,6 +248,7 @@ body{margin:0}
 (function(){
 "use strict";
 const $=id=>document.getElementById(id);
+const logs=[];{const ce=console.error;console.error=(...a)=>{try{logs.push(new Date().toLocaleTimeString("el-GR")+" "+a.map(x=>x&&x.message?x.message:typeof x==="object"?JSON.stringify(x):String(x)).join(" ").slice(0,220));if(logs.length>15)logs.shift()}catch(e){}ce.apply(console,a)}}
 const LS={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 let uidn=Date.now();const uid=()=>"p"+(uidn++);
@@ -251,7 +257,7 @@ let state={title:"",pages:[]};
 let opts={lang:"grc+eng",nums:true,join:true,dehy:true,marks:true,split:true,engine:"gemini",model:"",lite:false,fallback:"wait",beep:true};
 let note="";
 let openId=null,showAll=false,confirmId=null,retakeId=null,saveFail=false,onlyBad=false;
-const VER="7 Δεκ 2026, β";
+const VER="7 Δεκ 2026, γ";
 
 /* ---------- storage of text only ----------
    The book lives in IndexedDB (large quota, atomic writes). localStorage is only a fallback and the source for migration.
@@ -570,6 +576,7 @@ async function geminiRead(p){
   const blob=await new Promise(r=>src.toBlob(r,"image/jpeg",0.9));
   cv.width=cv.height=0;if(src!==cv)src.width=src.height=0;
   if(!blob)throw {code:"http"};
+  p.thumb=blob;
   const b64=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(String(f.result).split(",")[1]);f.onerror=no;f.readAsDataURL(blob)});
   p.stage="wait";
   let lastErr=null,blockedN=0,loopN=0,partial="";
@@ -620,6 +627,7 @@ async function localRead(p){
   const w=await getWorker();
   const cv=await prep(p.file);
   p.q=cv.q;
+  try{p.thumb=await new Promise(r=>cv.toBlob(r,"image/jpeg",0.8))}catch(e){}
   p.stage="ocr";p.ocrp=0;p.ocrBase=0;p.ocrScale=1;
   const parts=[];numHits=[];
   if(opts.split&&cv.width/cv.height>1.15&&cv.q.found){
@@ -642,7 +650,10 @@ async function localRead(p){
   }
   p.st="done";
 }
-function park(p){p.st="pending";p.stage="";if(p.file)persistShot(p.id,{blob:p.file,rid:p.id})}
+/* the last few page images stay in memory only (never on disk) so you can send one as feedback; gone when the app is closed */
+const thumbs=[];
+function keepThumb(p){if(!p.thumb)return;thumbs.push(p);while(thumbs.length>8){const o=thumbs.shift();o.thumb=null}}
+function park(p){p.thumb=null;p.st="pending";p.stage="";if(p.file)persistShot(p.id,{blob:p.file,rid:p.id})}
 function retryErrors(){const f=state.pages.filter(p=>(p.st==="error"||p.st==="pending")&&p.file);if(!f.length)return;setNote("");gOff=false;resetModels();for(const p of f){p.st="queued";queue.push(p)}render();run()}
 /* ---------- progress and time estimate ---------- */
 const durs={local:[],gem:[]};let tickT=null,chars=[];
@@ -772,7 +783,7 @@ async function work(){
       }catch(e){console.error(e);p.st="error"}
       if(p.st==="done"){p.file=null;qdel(p.id)}
       if(p.st==="done"){(p.viaG?durs.gem:durs.local).push(Date.now()-p.t0);if(durs.local.length>8)durs.local.shift();if(durs.gem.length>8)durs.gem.shift();chars.push(p.text.length);if(chars.length>8)chars.shift()}
-      if(p.st==="done")showVerdict(p);
+      if(p.st==="done"){keepThumb(p);if(state.pages.includes(p))showVerdict(p)}
     }catch(e){console.error(e);if(p.st==="busy")p.st="error"}
     finally{
       {const k=active.indexOf(p);if(k>=0)active.splice(k,1)}curPage=active[0]||null;
@@ -851,7 +862,7 @@ function rowEl(p,i){
     ta.addEventListener("input",()=>{p.text=ta.value;if(p.st!=="done")p.st="done";save();stats()});
     const ac=document.createElement("div");ac.className="acts";
     const mk=(a,txt,cls)=>{const x=document.createElement("button");x.type="button";x.dataset.a=a;x.textContent=txt;if(cls)x.className=cls;return x};
-    ac.append(mk("retake","Ξανά φωτογραφία"),mk("up","↑ Πάνω"),mk("down","↓ Κάτω"),mk("del",confirmId===p.id?"Σίγουρα;":"Διαγραφή","danger"));
+    ac.append(mk("copyT","Αντιγραφή κειμένου"),mk("copyP","Αντιγραφή φωτογραφίας"),mk("retake","Ξανά φωτογραφία"),mk("up","↑ Πάνω"),mk("down","↓ Κάτω"),mk("del",confirmId===p.id?"Σίγουρα;":"Διαγραφή","danger"));
     ed.append(ta,ac);li.appendChild(ed);
   }
   return li;
@@ -930,6 +941,8 @@ $("list").addEventListener("click",ev=>{
   const a=btn.dataset.a;
   if(a==="toggle"){openId=openId===id?null:id;confirmId=null;render()}
   else if(a==="retake"){retakeId=id;$("retake").click()}
+  else if(a==="copyT")copyText(state.pages[i],li);
+  else if(a==="copyP")copyPhoto(state.pages[i]);
   else if(a==="up"&&i>0){[state.pages[i-1],state.pages[i]]=[state.pages[i],state.pages[i-1]];save();render()}
   else if(a==="down"&&i<state.pages.length-1){[state.pages[i+1],state.pages[i]]=[state.pages[i],state.pages[i+1]];save();render()}
   else if(a==="del"){
@@ -937,6 +950,31 @@ $("list").addEventListener("click",ev=>{
     else{confirmId=id;render();setTimeout(()=>{if(confirmId===id){confirmId=null;render()}},3500)}
   }
 });
+async function copyText(p,li){
+  const t=p.text||"";
+  try{await navigator.clipboard.writeText(t);setNote("Το κείμενο της σελίδας αντιγράφηκε ("+t.length+" χαρακτήρες). Επικόλλησέ το στη συνομιλία.");return}catch(e){}
+  try{const ta=li&&li.querySelector("textarea");if(ta){ta.focus();ta.select();ta.setSelectionRange(0,t.length);if(document.execCommand("copy")){setNote("Το κείμενο της σελίδας αντιγράφηκε. Επικόλλησέ το στη συνομιλία.");return}}}catch(e){}
+  setNote("Δεν μπόρεσα να αντιγράψω αυτόματα. Πάτησε παρατεταμένα μέσα στο κείμενο, Επιλογή όλων, Αντιγραφή.");
+}
+async function toPng(blob){const bm=await createImageBitmap(blob);const c=document.createElement("canvas");c.width=bm.width;c.height=bm.height;c.getContext("2d").drawImage(bm,0,0);if(bm.close)bm.close();const out=await new Promise(r=>c.toBlob(r,"image/png"));c.width=c.height=0;return out}
+async function copyPhoto(p){
+  if(!p||!p.thumb){setNote("Η φωτογραφία αυτής της σελίδας δεν υπάρχει πια. Κρατιούνται μόνο οι τελευταίες 8 σελίδες, μόνο στη μνήμη και μόνο όσο η εφαρμογή μένει ανοιχτή. Για παλιότερη σελίδα πάτα «Ξανά φωτογραφία».");return}
+  try{await navigator.clipboard.write([new ClipboardItem({"image/png":toPng(p.thumb)})]);setNote("Η φωτογραφία αντιγράφηκε. Επικόλλησέ τη στη συνομιλία (πάτημα στο πεδίο μηνύματος, Επικόλληση).");return}catch(e){console.error(e)}
+  const r={name:"σελίδα "+(state.pages.indexOf(p)+1)+".jpg",blob:p.thumb};
+  if(await shareBlob(r))return;
+  saveBlob(r);setNote("Δεν επιτρέπεται η αντιγραφή εικόνας εδώ, οπότε η φωτογραφία αποθηκεύτηκε ως αρχείο. Επισύναψέ τη στη συνομιλία.");
+}
+$("report").onclick=async()=>{
+  const c={all:state.pages.length,done:0,pending:0,error:0,queued:0,low:0};
+  for(const p of state.pages){if(p.st==="done"){c.done++;if(p.conf<65||!p.text.trim())c.low++}else if(c[p.st]!=null)c[p.st]++;else if(p.st==="busy")c.queued++}
+  const L=["Σαρωτής Βιβλίου, έκδοση "+VER,"Συσκευή: "+navigator.userAgent,"Ανάγνωση: "+opts.engine+(opts.model?" ("+opts.model+")":" (αυτόματη επιλογή)")+", εφεδρεία: "+opts.fallback+", κλειδί: "+(gKey?"υπάρχει":"δεν υπάρχει")+(gOff?" (απενεργοποιημένο αυτή τη στιγμή)":""),
+    "Σελίδες: "+c.all+" συνολικά, "+c.done+" διαβασμένες, "+c.low+" να ελεγχθούν, "+c.pending+" περιμένουν Gemini, "+c.error+" με σφάλμα, "+c.queued+" σε εξέλιξη",
+    "Σήμερα με Gemini: "+todayCount()+" σελίδες","Μήνυμα στην οθόνη: "+(note||saveFail&&"πρόβλημα αποθήκευσης"||"(κανένα)")];
+  const names=Object.keys(mst);if(names.length)L.push("Μοντέλα: "+names.map(n=>{const m=mst[n];return n+" [χρήση "+m.used+", αποτυχίες "+m.fails+(m.dead?", εκτός για σήμερα":m.cool>Date.now()?", σε αναμονή":"")+", ρυθμός "+Math.round(m.gap/1000)+"δ]"}).join("; "));
+  L.push("Τελευταία σφάλματα:");if(logs.length)L.push(...logs);else L.push("(κανένα)");
+  const t=L.join("\n");
+  try{await navigator.clipboard.writeText(t);setNote("Η αναφορά αντιγράφηκε. Επικόλλησέ τη στη συνομιλία με τον Claude.")}catch(e){const a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;left:0;top:0;opacity:.01";document.body.appendChild(a);a.select();let ok=false;try{ok=document.execCommand("copy")}catch(x){}a.remove();setNote(ok?"Η αναφορά αντιγράφηκε. Επικόλλησέ τη στη συνομιλία με τον Claude.":"Δεν μπόρεσα να αντιγράψω την αναφορά αυτόματα.")}
+};
 let lastDel=null,delT=null;
 function offerUndo(p,i){lastDel={p,i};$("undoBtn").hidden=false;clearTimeout(delT);delT=setTimeout(()=>{lastDel=null;$("undoBtn").hidden=true},12000)}
 $("undoBtn").onclick=()=>{if(!lastDel)return;state.pages.splice(Math.min(lastDel.i,state.pages.length),0,lastDel.p);lastDel=null;$("undoBtn").hidden=true;save();render()};
@@ -950,10 +988,22 @@ $("reset").onclick=async()=>{
   resetArm=false;
   /* the book goes to a trash first, so a mistaken tap can be undone */
   const s=snap();if(s.pages.length){if(await kset("trash",s)){trashBook=s;$("restore").hidden=false}}
-  queue.length=0;qclear();state={title:"",pages:[]};openId=null;onlyBad=false;prevOrder=null;$("title").value="";$("res").hidden=true;
+  queue.length=0;qclear();state={title:"",pages:[]};openId=null;onlyBad=false;prevOrder=null;thumbs.length=0;$("title").value="";$("res").hidden=true;
   LS.set("sb-lastbk","0");
   $("reset").textContent="Νέο βιβλίο (σβήνει τα τωρινά κείμενα)";save();render();
   if(trashBook)setNote("Το βιβλίο σβήστηκε από την οθόνη, αλλά κρατήθηκε. Αν ήταν λάθος, πάτα «Επαναφορά» κάτω-κάτω.");
+};
+let wipeArm=false;
+$("wipe").onclick=async()=>{
+  const lab="Σβήσιμο εξολοκλήρου όλων των βιβλίων από τη μνήμη (χωρίς επαναφορά)";
+  if(!wipeArm){wipeArm=true;$("wipe").textContent="ΠΡΟΣΟΧΗ: θα σβηστούν όλα, και κανένα αντίγραφο δεν θα μείνει. Πάτα ξανά για επιβεβαίωση.";setTimeout(()=>{wipeArm=false;$("wipe").textContent=lab},5000);return}
+  wipeArm=false;$("wipe").textContent=lab;
+  queue.length=0;clearTimeout(saveT);
+  state={title:"",pages:[]};openId=null;onlyBad=false;prevOrder=null;lastDel=null;$("undoBtn").hidden=true;thumbs.length=0;lastMain=null;trashBook=null;
+  await qclear();await kdel("main");await kdel("prev");await kdel("trash");
+  for(const k of ["sb-book","sb-book-broken","sb-lastbk"])try{localStorage.removeItem(k)}catch(e){}
+  $("title").value="";$("res").hidden=true;$("restore").hidden=true;$("verdict").hidden=true;
+  render();setNote("Όλα σβήστηκαν: κείμενα, προσωρινές φωτογραφίες και κάθε αντίγραφο στο κινητό. Το κλειδί και οι ρυθμίσεις έμειναν. Αν είχες κρατήσει αρχείο αντιγράφου, αυτό δεν επηρεάστηκε.");
 };
 $("restore").onclick=async()=>{
   const t=trashBook||await kget("trash");if(!t||!Array.isArray(t.pages))return;
@@ -1179,7 +1229,7 @@ $("key").onchange=async e=>{
   if(k&&!/^AIza[0-9A-Za-z_-]{25,}$/.test(k)){$("keyMsg").textContent="Αυτό δεν μοιάζει με κλειδί της Google (ξεκινά με AIza και έχει περίπου 39 χαρακτήρες). Αντίγραψέ το ξανά ολόκληρο από το AI Studio.";return}
   gKey=k;e.target.value=k;LS.set("sb-key",gKey);gOff=false;resetModels();$("keyMsg").textContent="";if(gKey){opts.engine="gemini";$("eng").value="gemini";save();await testKey()}else engState()};
 async function testKey(){
-  const m=$("keyMsg");if(!gKey){m.textContent="Δεν υπάρχει κλειδί.";return}
+  const m={set textContent(t){$("keyMsg").textContent=t;$("keyMsg2").textContent=t}};if(!gKey){m.textContent="Δεν υπάρχει κλειδί. Πρόσθεσέ το στις Ρυθμίσεις.";return}
   m.textContent="Έλεγχος…";
   try{
     resetModels();const P=await fillModels();const team=teamOf(P);
@@ -1204,7 +1254,7 @@ async function testKey(){
     m.textContent=e&&e.code==="key"?"Το κλειδί δεν έγινε δεκτό. Έλεγξε ότι το αντέγραψες ολόκληρο.":"Πρόβλημα με τη Google ("+((e&&e.status)||"δίκτυο")+": "+String((e&&e.msg)||e&&e.message||e).slice(0,200)+").";
   }
 }
-$("keyTest").onclick=testKey;
+$("keyTest").onclick=testKey;$("keyTest2").onclick=testKey;
 $("openKey").onclick=()=>{$("setd").open=true;$("setd").scrollIntoView({behavior:"smooth"});$("key").focus()};
 $("keyDel").onclick=()=>{gKey="";LS.set("sb-key","");$("key").value="";$("keyMsg").textContent="Το κλειδί σβήστηκε από το κινητό.";opts.engine="local";$("eng").value="local";save();getWorker().then(engState).catch(()=>{})};
 $("model").onchange=e=>{opts.model=e.target.value;resetModels();save()};
