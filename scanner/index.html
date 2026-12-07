@@ -79,6 +79,7 @@ summary{cursor:pointer;min-height:48px;display:flex;align-items:center;font-weig
 .res{background:var(--surface);border:1px solid var(--good);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
 .res button{background:var(--good);color:var(--bg);border-color:var(--good);font-weight:700}
 .msg{font-size:.9rem;color:var(--warn);margin:0}
+.ordbox{border:1px solid var(--line,#8886);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 .new{background:none;border:0;color:var(--mute);text-decoration:underline;min-height:44px;align-self:flex-start;padding-left:0}
 @media (max-width:420px){.cap{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:no-preference){.dot.busy{animation:p 1s infinite alternate}@keyframes p{to{opacity:.3}}}
@@ -147,6 +148,10 @@ body{margin:0}
   </section>
   <p id="warn" class="msg" hidden></p>
   <button id="retry" type="button" hidden>Δοκίμασε ξανά</button>
+  <section id="ordr" class="ordbox" hidden>
+    <p id="ordText" class="note"></p>
+    <div class="acts"><button id="ordSort" type="button">Βάλε τις σελίδες στη σωστή σειρά</button><button id="ordUndo" type="button" hidden>Αναίρεση</button></div>
+  </section>
 
   <ul id="list" class="pages"></ul>
   <button id="more" class="more" type="button" hidden></button>
@@ -238,13 +243,13 @@ let openId=null,showAll=false,confirmId=null,retakeId=null,saveFail=false;
 /* ---------- storage of text only ---------- */
 let saveT=null;
 function save(){clearTimeout(saveT);saveT=setTimeout(()=>{
-  const done=state.pages.filter(p=>p.st==="done").map(p=>({id:p.id,text:p.text,conf:p.conf}));
+  const done=state.pages.filter(p=>p.st==="done").map(p=>({id:p.id,text:p.text,conf:p.conf,num:p.num==null?null:p.num,num2:p.num2==null?null:p.num2}));
   saveFail=!LS.set("sb-book",JSON.stringify({title:state.title,pages:done}));
   LS.set("sb-opts",JSON.stringify(opts));
   showWarn();
 },350)}
 function load(){
-  try{const b=JSON.parse(LS.get("sb-book")||"null");if(b){state.title=b.title||"";state.pages=(b.pages||[]).map(p=>({id:p.id,text:p.text,conf:p.conf,st:"done"}))}}catch(e){}
+  try{const b=JSON.parse(LS.get("sb-book")||"null");if(b){state.title=b.title||"";state.pages=(b.pages||[]).map(p=>({id:p.id,text:p.text,conf:p.conf,num:p.num==null?null:p.num,num2:p.num2==null?null:p.num2,st:"done"}))}}catch(e){}
   try{const o=JSON.parse(LS.get("sb-opts")||"null");if(o)Object.assign(opts,o)}catch(e){}
 }
 function showWarn(){const w=$("warn");const t=saveFail?"Δεν χωράει άλλη αποθήκευση στο κινητό. Φτιάξε το PDF τώρα για να μη χαθεί δουλειά.":note;w.hidden=!t;w.textContent=t;
@@ -252,13 +257,16 @@ function showWarn(){const w=$("warn");const t=saveFail?"Δεν χωράει άλ
 function setNote(t){note=t;showWarn()}
 
 /* ---------- text cleaning ---------- */
+let numHits=[];
+function splitNum(raw){const m=String(raw||"").match(/^\s*(?:PAGE|ΣΕΛΙΔΑ)\s*:\s*([^\n]*)\n?/i);if(!m)return {text:String(raw||""),num:null,num2:null};const ns=(m[1].match(/\d{1,4}/g)||[]).map(Number);return {text:String(raw).slice(m[0].length),num:ns.length?ns[0]:null,num2:ns.length>1?ns[1]:null}}
 function clean(raw){
   let lines=String(raw||"").replace(/\r/g,"").replace(/\u00ad/g,"").replace(/\u00b5/g,"\u03bc").split("\n").map(l=>l.replace(/[ \t]+/g," ").trim());
   lines=lines.map(l=>/[\p{L}\p{N}]/u.test(l)?l:"");
   while(lines.length&&!lines[0])lines.shift();
   while(lines.length&&!lines[lines.length-1])lines.pop();
+  const isNum=l=>/^[-–—\s]*\d{1,4}[-–—\s]*$/.test(l);
+  {const f=lines[0],l=lines[lines.length-1],nl=l&&isNum(l)?l:(f&&isNum(f)?f:null);if(nl){const m=nl.match(/\d{1,4}/);numHits.push(+m[0])}}
   if(opts.nums){
-    const isNum=l=>/^[-–—\s]*\d{1,4}[-–—\s]*$/.test(l);
     if(lines.length&&isNum(lines[0])){lines.shift();while(lines.length&&!lines[0])lines.shift()}
     if(lines.length&&isNum(lines[lines.length-1])){lines.pop();while(lines.length&&!lines[lines.length-1])lines.pop()}
   }
@@ -440,7 +448,7 @@ async function getWorker(){
 }
 
 /* ---------- Gemini (free tier, own key, key stays on this phone) ---------- */
-const PROMPT="Transcribe the printed text of this photographed book page exactly as printed. The book may be in Greek with polytonic orthography: keep every breathing mark, accent and iota subscript exactly as printed, and never modernize, correct or translate anything. Output only the transcription, with no comments. Separate paragraphs with one blank line, join the lines of a paragraph into one line, and join words that are split by a hyphen at the end of a line. Leave out page numbers and running headers or footers. If the image shows two pages, transcribe the left page and then the right page. If a word cannot be read, write [ανάγνωση;] in its place.";
+const PROMPT="Transcribe the printed text of this photographed book page exactly as printed. The book may be in Greek with polytonic orthography: keep every breathing mark, accent and iota subscript exactly as printed, and never modernize, correct or translate anything. Output only the page-number line described below and the transcription, with no comments. Separate paragraphs with one blank line, join the lines of a paragraph into one line, and join words that are split by a hyphen at the end of a line. Leave page numbers and running headers or footers out of the transcription itself, but on the very first line write PAGE: followed by the printed page number or numbers visible on the page, in digits (for example PAGE: 12, or PAGE: 12, 13 for two pages), or PAGE: - if there is none, then a blank line, then the transcription. If the image shows two pages, transcribe the left page and then the right page. If a word cannot be read, write [ανάγνωση;] in its place.";
 const API="https://generativelanguage.googleapis.com/v1beta/";
 let gKey=LS.get("sb-key")||"",gOff=false,lastCall=0;
 function tidy(t){return String(t||"").replace(/^```[a-z]*\n?|\n?```$/g,"").replace(/\u00b5/g,"\u03bc").replace(/\r/g,"").replace(/\n{3,}/g,"\n\n").trim()}
@@ -544,7 +552,7 @@ async function localRead(p){
   const cv=await prep(p.file);
   p.q=cv.q;
   p.stage="ocr";p.ocrp=0;p.ocrBase=0;p.ocrScale=1;
-  const parts=[];
+  const parts=[];numHits=[];
   if(opts.split&&cv.width/cv.height>1.15&&cv.q.found){
     /* open book: two pages side by side, read each half on its own */
     const hw=Math.round(cv.width/2),ov=Math.round(cv.width*0.01);
@@ -557,11 +565,11 @@ async function localRead(p){
     }
     cv.width=cv.height=0;
     p.text=parts.map(d=>clean(d.text)).filter(Boolean).join("\n\n");
-    p.conf=Math.round((parts[0].confidence+parts[1].confidence)/2);
+    p.conf=Math.round((parts[0].confidence+parts[1].confidence)/2);p.num=numHits[0]==null?null:numHits[0];p.num2=numHits[1]==null?null:numHits[1];
   }else{
     const {data}=await w.recognize(cv);
     cv.width=cv.height=0;
-    p.text=clean(data.text);p.conf=Math.round(data.confidence);
+    p.text=clean(data.text);p.conf=Math.round(data.confidence);p.num=numHits[0]==null?null:numHits[0];p.num2=null;
   }
   p.st="done";
 }
@@ -661,7 +669,7 @@ async function work(){
       $("verdict").hidden=true;p.st="busy";p.pct=0;p.stage="prep";p.chars=0;p.t0=Date.now();active.push(p);curPage=active[0];render();startTick();paintProg();
       try{
         if(gemOn()){
-          try{p.text=tidy(await geminiRead(p));p.conf=/\[ανάγνωση;\]/.test(p.text)?50:95;p.st="done";p.viaG=true}
+          try{const r=splitNum(await geminiRead(p));p.text=tidy(r.text);p.num=r.num;p.num2=r.num2;p.conf=/\[ανάγνωση;\]/.test(p.text)?50:95;p.st="done";p.viaG=true}
           catch(e){
             console.error(e);const c=e&&e.code;
             if(c==="key"){gOff=true;setEngine("Το κλειδί Google δεν έγινε δεκτό. Διαβάζω στο κινητό.","err");setNote("Το κλειδί Google δεν έγινε δεκτό. Έλεγξέ το στις Ρυθμίσεις. Στο μεταξύ η ανάγνωση γίνεται στο κινητό.")}
@@ -710,7 +718,7 @@ function paintBusy(){
   if(li&&curPage)li.textContent=(curPage.pct||0)+"%";
 }
 function render(){
-  stats();showWarn();
+  stats();showWarn();ordPaint();
   {const t=state.pages.length?"Επόμενη σελίδα":"Φωτογράφισε σελίδα";const b=$("btnCam");if(b.dataset.t!==t){b.dataset.t=t;b.lastChild.textContent=t}}
   const ul=$("list");ul.textContent="";
   const pages=state.pages;
@@ -730,7 +738,7 @@ function rowEl(p,i){
   const li=document.createElement("li");li.className="row";li.dataset.id=p.id;
   const b=document.createElement("button");b.type="button";b.className="rowmain";b.dataset.a="toggle";
   const n=document.createElement("span");n.className="n";n.textContent=i+1;
-  const s=document.createElement("span");s.className="snip";s.textContent=p.st==="done"?(p.text.replace(/\s+/g," ").slice(0,90)||"(χωρίς κείμενο)"):"";
+  const s=document.createElement("span");s.className="snip";s.textContent=p.st==="done"?((p.num!=null?"[σελ. "+p.num+(p.num2!=null?"–"+p.num2:"")+"] ":"")+(p.text.replace(/\s+/g," ").slice(0,90)||"(χωρίς κείμενο)")):"";
   const [t,k]=tagFor(p);const tg=document.createElement("span");tg.className="tag "+k;tg.textContent=t;
   b.append(n,s,tg);li.appendChild(b);
   if(openId===p.id&&p.st!=="busy"&&p.st!=="queued"){
@@ -744,6 +752,38 @@ function rowEl(p,i){
   }
   return li;
 }
+
+/* ---------- order check, using the printed page numbers ---------- */
+let prevOrder=null;
+function ordPaint(){
+  const box=$("ordr");const done=state.pages.filter(p=>p.st==="done");const numd=done.filter(p=>p.num!=null);
+  if(done.length<2||numd.length<2){box.hidden=true;return}
+  const seq=numd.map(p=>p.num);let bad=0;for(let i=1;i<seq.length;i++)if(seq[i]<seq[i-1])bad++;
+  const all=new Set();for(const p of numd){all.add(p.num);if(p.num2!=null)all.add(p.num2)}
+  const mn=Math.min(...all),mx=Math.max(...all);const miss=[];for(let k=mn;k<=mx&&miss.length<200;k++)if(!all.has(k))miss.push(k);
+  const cnt={};for(const p of numd)cnt[p.num]=(cnt[p.num]||0)+1;const dup=Object.keys(cnt).filter(k=>cnt[k]>1);
+  const parts=["Ο τυπωμένος αριθμός σελίδας βρέθηκε σε "+numd.length+" από "+done.length+" σελίδες."];
+  parts.push(bad?"Υπάρχουν "+bad+" σελίδες εκτός σειράς.":"Η σειρά είναι σωστή.");
+  if(miss.length)parts.push("Λείπουν οι σελίδες: "+miss.slice(0,12).join(", ")+(miss.length>12?" …":"")+".");
+  if(dup.length)parts.push("Διπλές: "+dup.slice(0,8).join(", ")+".");
+  $("ordText").textContent=parts.join(" ");
+  $("ordSort").hidden=!bad;$("ordUndo").hidden=!prevOrder;
+  box.hidden=!(bad||miss.length||dup.length||prevOrder);
+}
+$("ordSort").onclick=()=>{
+  if(running&&(queue.length||active.length)){setNote("Περίμενε να τελειώσει η ανάγνωση και μετά βάλε τη σειρά.");return}
+  prevOrder=state.pages.map(p=>p.id);
+  /* pages without a number travel with the page before them */
+  const groups=[];
+  for(const p of state.pages){const has=p.st==="done"&&p.num!=null;if(has||!groups.length)groups.push({key:has?p.num:-Infinity,items:[p]});else groups[groups.length-1].items.push(p)}
+  groups.sort((a,b)=>a.key-b.key);
+  state.pages=groups.flatMap(g=>g.items);save();render();
+  setNote("Έβαλα τις σελίδες σε σειρά με βάση τον τυπωμένο αριθμό. Αν δεν είναι σωστό, πάτα «Αναίρεση».");
+};
+$("ordUndo").onclick=()=>{
+  if(!prevOrder)return;const m=new Map(state.pages.map(p=>[p.id,p]));const o=prevOrder.map(id=>m.get(id)).filter(Boolean);
+  for(const p of state.pages)if(!o.includes(p))o.push(p);state.pages=o;prevOrder=null;save();render();setNote("");
+};
 
 /* ---------- events ---------- */
 $("btnCam").onclick=openCam;
