@@ -171,7 +171,12 @@ body{margin:0}
       <label class="f" for="model">Μοντέλο
         <select id="model"><option value="">(αυτόματη επιλογή)</option></select>
       </label>
+      <label class="f" for="fb">Αν το Gemini δεν είναι διαθέσιμο (τέλος ορίου, χωρίς ίντερνετ)
+        <select id="fb"><option value="wait">Η σελίδα περιμένει και ξαναδιαβάζεται με το Gemini (πιο σωστό κείμενο)</option><option value="local">Διάβασέ τη αμέσως στο κινητό (γρηγορότερα, με λάθη)</option></select>
+      </label>
       <label class="chk"><input id="oLite" type="checkbox"> Όταν τα κύρια μοντέλα φτάσουν το όριο, χρησιμοποίησε και τα ελαφρύτερα (πιο γρήγορα, λιγότερο ακριβή)</label>
+      <div class="acts"><button id="bkOut" type="button">Αντίγραφο ασφαλείας (αρχείο)</button><button id="bkIn" type="button">Φόρτωση αντιγράφου</button></div>
+      <input id="bkFile" type="file" accept=".json,application/json" hidden>
       <div class="acts"><button id="keyTest" type="button">Έλεγχος κλειδιού</button><button id="keyDel" type="button">Σβήσε το κλειδί</button></div>
       <p id="keyMsg" class="note"></p>
       <p class="note">Πώς το παίρνεις: άνοιξε aistudio.google.com, συνδέσου με τον λογαριασμό Google, πάτα «Get API key» και δημιούργησε κλειδί. Δεν χρειάζεται κάρτα. Το κλειδί μένει μόνο σε αυτό το κινητό. Με το Gemini, η φωτογραφία της σελίδας στέλνεται στη Google για ανάγνωση και δεν αποθηκεύεται από την εφαρμογή. Στη δωρεάν χρήση η Google μπορεί να κρατά και να χρησιμοποιεί το περιεχόμενο για βελτίωση των υπηρεσιών της, οπότε μην στέλνεις προσωπικά έγγραφα. Αν περάσεις το ημερήσιο όριο, η εφαρμογή συνεχίζει μόνη της με την ανάγνωση στο κινητό.</p>
@@ -187,7 +192,7 @@ body{margin:0}
       <label class="chk"><input id="oJoin" type="checkbox" checked> Ένωση γραμμών σε παραγράφους</label>
       <label class="chk"><input id="oDehy" type="checkbox" checked> Ένωση λέξεων που κόβονται στο τέλος γραμμής</label>
       <label class="chk"><input id="oSplit" type="checkbox" checked> Αν η φωτογραφία έχει δύο σελίδες, χώρισέ τες</label>
-      <label class="chk"><input id="oMarks" type="checkbox"> Σήμανση «σελίδα Ν» στο PDF</label>
+      <label class="chk"><input id="oMarks" type="checkbox"> Σήμανση «Σελ. Ν» στην αρχή κάθε σελίδας (για παραπομπές στο NotebookLM)</label>
     </div>
   </details>
   <details>
@@ -236,24 +241,24 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
 let uidn=Date.now();const uid=()=>"p"+(uidn++);
 
 let state={title:"",pages:[]};
-let opts={lang:"grc+eng",nums:true,join:true,dehy:true,marks:false,split:true,engine:"gemini",model:"",lite:false};
+let opts={lang:"grc+eng",nums:true,join:true,dehy:true,marks:true,split:true,engine:"gemini",model:"",lite:false,fallback:"wait"};
 let note="";
 let openId=null,showAll=false,confirmId=null,retakeId=null,saveFail=false;
 
 /* ---------- storage of text only ---------- */
 let saveT=null;
 function save(){clearTimeout(saveT);saveT=setTimeout(()=>{
-  const done=state.pages.filter(p=>p.st==="done").map(p=>({id:p.id,text:p.text,conf:p.conf,num:p.num==null?null:p.num,num2:p.num2==null?null:p.num2}));
+  const done=state.pages.filter(p=>p.st==="done"||p.st==="pending").map(p=>({id:p.id,text:p.text||"",conf:p.conf||0,st:p.st,num:p.num==null?null:p.num,num2:p.num2==null?null:p.num2}));
   saveFail=!LS.set("sb-book",JSON.stringify({title:state.title,pages:done}));
   LS.set("sb-opts",JSON.stringify(opts));
   showWarn();
 },350)}
 function load(){
-  try{const b=JSON.parse(LS.get("sb-book")||"null");if(b){state.title=b.title||"";state.pages=(b.pages||[]).map(p=>({id:p.id,text:p.text,conf:p.conf,num:p.num==null?null:p.num,num2:p.num2==null?null:p.num2,st:"done"}))}}catch(e){}
+  try{const b=JSON.parse(LS.get("sb-book")||"null");if(b){state.title=b.title||"";state.pages=(b.pages||[]).map(p=>({id:p.id,text:p.text,conf:p.conf,num:p.num==null?null:p.num,num2:p.num2==null?null:p.num2,st:p.st==="pending"?"pending":"done"}))}}catch(e){}
   try{const o=JSON.parse(LS.get("sb-opts")||"null");if(o)Object.assign(opts,o)}catch(e){}
 }
 function showWarn(){const w=$("warn");const t=saveFail?"Δεν χωράει άλλη αποθήκευση στο κινητό. Φτιάξε το PDF τώρα για να μη χαθεί δουλειά.":note;w.hidden=!t;w.textContent=t;
-  const n=state.pages.filter(p=>p.st==="error"&&p.file).length;$("retry").hidden=!n;$("retry").textContent="Δοκίμασε ξανά "+n+(n===1?" σελίδα":" σελίδες")+" με σφάλμα"}
+  const n=state.pages.filter(p=>(p.st==="error"||p.st==="pending")&&p.file).length;$("retry").hidden=!n;$("retry").textContent="Δοκίμασε ξανά "+n+(n===1?" σελίδα":" σελίδες")+" που περιμένουν ή έχουν σφάλμα"}
 function setNote(t){note=t;showWarn()}
 
 /* ---------- text cleaning ---------- */
@@ -573,7 +578,8 @@ async function localRead(p){
   }
   p.st="done";
 }
-function retryErrors(){const f=state.pages.filter(p=>p.st==="error"&&p.file);if(!f.length)return;setNote("");for(const p of f){p.st="queued";queue.push(p)}render();run()}
+function park(p){p.st="pending";p.stage="";if(p.file)qput(p.id,{blob:p.file,rid:p.id})}
+function retryErrors(){const f=state.pages.filter(p=>(p.st==="error"||p.st==="pending")&&p.file);if(!f.length)return;setNote("");gOff=false;resetModels();for(const p of f){p.st="queued";queue.push(p)}render();run()}
 /* ---------- progress and time estimate ---------- */
 const durs={local:[],gem:[]};let tickT=null,chars=[];
 const avgDur=()=>{const a=gemOn()?durs.gem:durs.local;return a.length?a.reduce((x,y)=>x+y,0)/a.length/1000:(gemOn()?12:15)};
@@ -672,14 +678,15 @@ async function work(){
           try{const r=splitNum(await geminiRead(p));p.text=tidy(r.text);p.num=r.num;p.num2=r.num2;p.conf=/\[ανάγνωση;\]/.test(p.text)?50:95;p.st="done";p.viaG=true}
           catch(e){
             console.error(e);const c=e&&e.code;
-            if(c==="key"){gOff=true;setEngine("Το κλειδί Google δεν έγινε δεκτό. Διαβάζω στο κινητό.","err");setNote("Το κλειδί Google δεν έγινε δεκτό. Έλεγξέ το στις Ρυθμίσεις. Στο μεταξύ η ανάγνωση γίνεται στο κινητό.")}
-            else if(c==="daily"){gOff=true;setEngine("Τέλος το ημερήσιο δωρεάν όριο της Google. Διαβάζω στο κινητό.","err");setNote("Τελείωσε το ημερήσιο δωρεάν όριο της Google. Συνεχίζω στο κινητό, με χαμηλότερη ακρίβεια. Αύριο ξαναδουλεύει το Gemini.")}
-            else if(c==="rate"){setNote("Η Google καθυστερεί. Αυτή η σελίδα διαβάστηκε στο κινητό.")}
-            else if(!navigator.onLine){setNote("Δεν υπάρχει ίντερνετ. Αυτή η σελίδα διαβάστηκε στο κινητό.")}
-            else setNote("Το Gemini δεν απάντησε ("+((e&&e.status)||"δίκτυο")+": "+String((e&&e.msg)||e&&e.message||e).slice(0,160)+"). Αυτή η σελίδα διαβάστηκε στο κινητό.");
-            await localRead(p);p.viaG=false;
+            if(c==="key"){gOff=true;setEngine("Το κλειδί Google δεν έγινε δεκτό.","err");setNote("Το κλειδί Google δεν έγινε δεκτό. Έλεγξέ το στις Ρυθμίσεις."+(opts.fallback==="local"?" Στο μεταξύ η ανάγνωση γίνεται στο κινητό.":" Οι σελίδες περιμένουν."))}
+            else if(c==="daily"){gOff=true;setEngine("Τέλος το ημερήσιο δωρεάν όριο της Google.","err");setNote("Τελείωσε το ημερήσιο δωρεάν όριο της Google. "+(opts.fallback==="local"?"Συνεχίζω στο κινητό, με χαμηλότερη ακρίβεια.":"Οι σελίδες που έμειναν κρατούνται στο κινητό και θα διαβαστούν με το Gemini όταν ανανεωθεί το όριο (συνήθως την επόμενη μέρα). Ανοίγεις ξανά την εφαρμογή και συνεχίζει μόνη της.")+"")}
+            else if(c==="rate"){setNote("Η Google καθυστερεί. "+(opts.fallback==="local"?"Αυτή η σελίδα διαβάστηκε στο κινητό.":"Η σελίδα περιμένει.")+"")}
+            else if(!navigator.onLine){setNote("Δεν υπάρχει ίντερνετ. "+(opts.fallback==="local"?"Αυτή η σελίδα διαβάστηκε στο κινητό.":"Η σελίδα περιμένει μέχρι να επανέλθει.")+"")}
+            else setNote("Το Gemini δεν απάντησε ("+((e&&e.status)||"δίκτυο")+": "+String((e&&e.msg)||e&&e.message||e).slice(0,160)+"). "+(opts.fallback==="local"?"Αυτή η σελίδα διαβάστηκε στο κινητό.":"Η σελίδα περιμένει.")+"");
+            if(opts.fallback==="local"){await localRead(p);p.viaG=false}else park(p);
           }
-        }else await localRead(p);
+        }else if(opts.engine==="gemini"&&gKey&&opts.fallback!=="local"){park(p)}
+        else await localRead(p);
       }catch(e){console.error(e);p.st="error"}
       if(p.st==="done"){p.file=null;qdel(p.id)}
       if(p.st==="done"){(p.viaG?durs.gem:durs.local).push(Date.now()-p.t0);if(durs.local.length>8)durs.local.shift();if(durs.gem.length>8)durs.gem.shift();chars.push(p.text.length);if(chars.length>8)chars.shift()}
@@ -702,6 +709,7 @@ function tagFor(p){
   if(p.st==="queued")return["Σε ουρά","q"];
   if(p.st==="busy")return[(p.pct||0)+"%","busy"];
   if(p.st==="error")return["Σφάλμα","err"];
+  if(p.st==="pending")return["Περιμένει Gemini","q"];
   if(!p.text.trim())return["Κενή","warn"];
   if(p.conf<65)return["Έλεγξε","warn"];
   return["Εντάξει","ok"];
@@ -752,6 +760,24 @@ function rowEl(p,i){
   }
   return li;
 }
+
+/* ---------- backup file: move a book between phone and computer ---------- */
+$("bkOut").onclick=()=>{
+  const pages=state.pages.filter(p=>p.st==="done").map(p=>({id:p.id,text:p.text,conf:p.conf,num:p.num==null?null:p.num,num2:p.num2==null?null:p.num2}));
+  if(!pages.length){setNote("Δεν υπάρχουν διαβασμένες σελίδες για αντίγραφο.");return}
+  saveBlob({name:safeName((state.title||"Βιβλίο")+" αντίγραφο")+".json",blob:new Blob([JSON.stringify({v:1,title:state.title,pages})],{type:"application/json"})});
+};
+$("bkIn").onclick=()=>$("bkFile").click();
+$("bkFile").onchange=async e=>{
+  const f=e.target.files[0];e.target.value="";if(!f)return;
+  try{
+    const j=JSON.parse(await f.text());if(!j||!Array.isArray(j.pages))throw 0;
+    const have=new Set(state.pages.map(p=>p.id));let n=0;
+    if(!state.title&&j.title)state.title=j.title;
+    for(const p of j.pages){if(typeof p.text!=="string"||have.has(p.id))continue;state.pages.push({id:p.id||uid(),text:p.text,conf:+p.conf||0,num:p.num==null?null:p.num,num2:p.num2==null?null:p.num2,st:"done"});n++}
+    save();render();$("title").value=state.title||"";setNote("Φορτώθηκαν "+n+" σελίδες από το αντίγραφο.");
+  }catch(err){setNote("Το αρχείο δεν είναι έγκυρο αντίγραφο του Σαρωτή.")}
+};
 
 /* ---------- order check, using the printed page numbers ---------- */
 let prevOrder=null;
@@ -845,7 +871,7 @@ async function buildPdf(pages,title,first,onProg){
   };
   for(let i=0;i<pages.length;i++){
     const p=pages[i];
-    if(opts.marks){y-=4;line("— σελίδα "+p.no+" —",8,grey);y-=2}
+    if(opts.marks){y-=4;line("[Σελ. "+p.label+"]",8,grey);y-=2}
     for(const para of fix(p.text).split(/\n\n+/)){
       for(const sub of para.split("\n")){for(const l of wrap(sub))line(l,FS)}
       y-=6;
@@ -862,7 +888,7 @@ function saveBlob(r){
   setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
 async function shareBlob(r){
-  try{const f=new File([r.blob],r.name,{type:"application/pdf"});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:r.name});return true}}catch(e){if(e&&e.name==="AbortError")return true}
+  try{const f=new File([r.blob],r.name,{type:r.blob.type||"application/pdf"});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:r.name});return true}}catch(e){if(e&&e.name==="AbortError")return true}
   return false;
 }
 function showRes(msg){
@@ -873,7 +899,7 @@ function showRes(msg){
     if(navigator.canShare){const sb=document.createElement("button");sb.type="button";sb.textContent="Κοινοποίηση / Αποθήκευση σε Drive";sb.style.background="none";sb.style.color="var(--good)";sb.onclick=()=>shareBlob(r);box.appendChild(sb)}}
 }
 $("finish").onclick=async()=>{
-  const btn=$("finish");const done=state.pages.map((p,i)=>({p,no:i+1})).filter(x=>x.p.st==="done"&&x.p.text.trim()).map(x=>({text:x.p.text,no:x.no}));
+  const btn=$("finish");const done=state.pages.map((p,i)=>({p,no:i+1})).filter(x=>x.p.st==="done"&&x.p.text.trim()).map(x=>({text:x.p.text,no:x.no,label:x.p.num!=null?String(x.p.num)+(x.p.num2!=null?"–"+x.p.num2:""):"φωτ. "+x.no}));
   if(!done.length)return;
   btn.disabled=true;$("res").hidden=true;results=[];
   const title=(state.title||"").trim()||"Βιβλίο";
@@ -886,8 +912,14 @@ $("finish").onclick=async()=>{
       const blob=await buildPdf(parts[k],title+label,k===0||true,f=>{btn.textContent="Φτιάχνω PDF… "+Math.round((k+f)/parts.length*100)+"%"});
       results.push({name:safeName(title)+label+".pdf",blob});
     }
-    showRes(parts.length>1?"Το βιβλίο είναι μεγάλο, οπότε χωρίστηκε σε "+parts.length+" PDF για το NotebookLM.":"Το PDF είναι έτοιμο.");
-    if(results.length===1)saveBlob(results[0]);
+    for(let k=0;k<parts.length;k++){
+      const label=parts.length>1?" - μέρος "+(k+1):"";
+      let md="# "+title+label+"\n\n";for(const d of parts[k])md+="[Σελ. "+d.label+"]\n\n"+d.text+"\n\n";
+      results.push({name:safeName(title)+label+".md",blob:new Blob([md],{type:"text/markdown;charset=utf-8"})});
+    }
+    const waiting=state.pages.filter(p=>p.st==="pending"||p.st==="queued"||p.st==="busy").length;
+    showRes((parts.length>1?"Το βιβλίο είναι μεγάλο, οπότε χωρίστηκε σε "+parts.length+" μέρη για το NotebookLM. ":"Έτοιμο. ")+"Έφτιαξα PDF και αρχείο Markdown (.md) με σήμανση [Σελ. Ν]."+(waiting?" Προσοχή: "+waiting+" σελίδες δεν διαβάστηκαν ακόμα και δεν μπήκαν.":""));
+    if(parts.length===1)saveBlob(results[0]);
   }catch(e){console.error(e);showRes("Κάτι πήγε στραβά στη δημιουργία του PDF. Δοκίμασε ξανά.")}
   btn.textContent="Τελείωσα, φτιάξε PDF";btn.disabled=false;stats();
 };
@@ -977,7 +1009,7 @@ $("camKeep").onclick=()=>{$("camKeep").hidden=true;$("camSub").textContent="";if
 try{const bar=document.querySelector(".bar");new ResizeObserver(()=>{document.body.style.paddingBottom=(bar.offsetHeight+24)+"px"}).observe(bar)}catch(e){}
 load();
 $("title").value=state.title;$("lang").value=opts.lang;
-$("oNums").checked=opts.nums;$("oJoin").checked=opts.join;$("oDehy").checked=opts.dehy;$("oMarks").checked=opts.marks;$("oSplit").checked=opts.split;$("oLite").checked=!!opts.lite;
+$("oNums").checked=opts.nums;$("oJoin").checked=opts.join;$("oDehy").checked=opts.dehy;$("oMarks").checked=opts.marks;$("oSplit").checked=opts.split;$("oLite").checked=!!opts.lite;$("fb").value=opts.fallback||"wait";$("fb").onchange=e=>{opts.fallback=e.target.value;save()};
 render();
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 $("eng").value=opts.engine;$("key").value=gKey;
